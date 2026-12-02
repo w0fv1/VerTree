@@ -241,7 +241,7 @@ if ($MsixCertificatePath) {
     $MsixCertificatePath = (Get-Item -LiteralPath $MsixCertificatePath -ErrorAction Stop).FullName
     $signToolExe = Resolve-MsixSignTool -preferred $SignTool
 } elseif ($OfficialRelease) {
-    throw "An MSIX signing certificate is required for official Windows packages. Set VERTREE_MSIX_CERTIFICATE_PATH."
+    Write-Warning "No MSIX signing certificate configured. Windows EXE, ZIP, and MSI will be built without a signed Win11 menu package."
 }
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -361,7 +361,7 @@ if (Test-Path $packagingTargetDir) {
     Remove-Item $packagingTargetDir -Recurse -Force -ErrorAction Stop
 }
 New-Item -ItemType Directory -Force -Path $packagingTargetDir -ErrorAction Stop | Out-Null
-Copy-Item (Join-Path $packagingSourceDir "*") $packagingTargetDir -Recurse -Force -ErrorAction Stop
+Copy-Item (Join-Path $packagingSourceDir "*") $packagingTargetDir -Exclude "VertreeSparse.msix" -Recurse -Force -ErrorAction Stop
 
 New-SparseIdentityPackage `
     -sourceSparseDir (Join-Path $packagingSourceDir "sparse") `
@@ -576,7 +576,8 @@ if ([string]::IsNullOrWhiteSpace($wixBin)) {
             exit $LASTEXITCODE
         }
 
-        & (Join-Path $scriptDir 'installer\Test-Msi.ps1') -Path $msiPath -RequireWin11MenuPayload:$OfficialRelease
+        & (Join-Path $scriptDir 'installer\Test-Msi.ps1') -Path $msiPath `
+            -RequireWin11MenuPayload:$OfficialRelease -RequireSignedSparsePackage:([bool]$MsixCertificatePath)
         Write-Host "MSI 打包完成并通过目录校验：" $msiPath
     }
 }

@@ -65,8 +65,7 @@ begin
   GetWindowsVersionEx(Version);
   Result := (Version.Build >= 22000) and
     (Version.ProductType = VER_NT_WORKSTATION) and
-    FileExists(ExpandConstant('{app}\win11_packaging\install_sparse_package.ps1')) and
-    FileExists(ExpandConstant('{app}\win11_packaging\VertreeSparse.msix'));
+    FileExists(ExpandConstant('{app}\win11_packaging\install_sparse_package.ps1'));
 end;
 
 function Win11UninstallPackagingScriptExists(): Boolean;

@@ -116,19 +116,32 @@ try {
   Assert-Fails { & $install -ExternalLocation $targetLocation } "VERTREE_WIN11_REQUIRED"
   Assert-Equal $state.actions.Count 0
 
+  $emptyPackaging = New-Item -ItemType Directory -Path (Join-Path $devLocation "win11_packaging")
+  Copy-Item -LiteralPath $install -Destination $emptyPackaging.FullName
+  Copy-Item -LiteralPath (Join-Path (Split-Path -Parent $install) "sparse_package_registration.ps1") -Destination $emptyPackaging.FullName
+  $emptyInstall = Join-Path $emptyPackaging.FullName "install_sparse_package.ps1"
   Reset-Scenario
-  Assert-Fails { & $install -ExternalLocation $devLocation } "VERTREE_SPARSE_PACKAGE_MISSING"
+  Assert-Fails { & $emptyInstall -ExternalLocation $devLocation } "VERTREE_SPARSE_PACKAGE_MISSING"
   Assert-Equal $state.actions.Count 0
 
   Reset-Scenario @("Success")
-  & $install -ExternalLocation $devLocation -AllowUnsigned
-  Assert-Equal ($state.actions -join "|") "Add:${devLocation}:True:False"
+  & $install -ExternalLocation $devLocation -CloseRunningApps
+  Assert-Equal ($state.actions -join "|") "Add:${devLocation}:True:True"
   & $install -ExternalLocation $devLocation -EnsureRegistration
   Assert-Equal $state.actions.Count 1
 
+  Reset-Scenario @("Policy")
+  Assert-Fails { & $install -ExternalLocation $devLocation -EnsureRegistration } "0x80073CFF"
+  Assert-Equal ($state.actions -join "|") "Add:${devLocation}:True:False"
+  Assert-Equal ([Vertree.PackagePath]::Location) ""
+
+  Reset-Scenario @("NoChange")
+  Assert-Fails { & $install -ExternalLocation $devLocation } "VERTREE_SPARSE_LOCATION_MISMATCH"
+  Assert-Equal ($state.actions -join "|") "Add:${devLocation}:True:False"
+
   Reset-Scenario @("Success")
   Set-Package $targetLocation $true
-  & $install -ExternalLocation $targetLocation -EnsureRegistration
+  & $install -ExternalLocation $targetLocation -EnsureRegistration -AllowUnsigned
   Assert-Equal ($state.actions -join "|") "Add:${targetLocation}:False:False"
   Assert-Equal $state.package.IsDevelopmentMode $false
 

@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory)][string]$Path,
     [switch]$RequireWin11MenuPayload,
+    [switch]$RequireSignedSparsePackage,
     [switch]$InstallOnCI
 )
 
@@ -40,7 +41,7 @@ function Assert-MsiRow([string]$Query, [string]$Message) {
         }
     }
 }
-if ($RequireWin11MenuPayload) {
+if ($RequireWin11MenuPayload -or $RequireSignedSparsePackage) {
     $fileView = $db.OpenView('SELECT `FileName` FROM `File`')
     $fileView.Execute()
     $fileNames = while ($fileRecord = $fileView.Fetch()) {
@@ -49,7 +50,13 @@ if ($RequireWin11MenuPayload) {
     }
     $fileView.Close()
     [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($fileView)
-    foreach ($requiredFile in @('vertree_context_menu.dll', 'install_sparse_package.ps1', 'sparse_package_registration.ps1', 'VertreeSparse.msix')) {
+    $requiredFiles = @('vertree_context_menu.dll', 'install_sparse_package.ps1', 'sparse_package_registration.ps1', 'AppxManifest.xml')
+    if ($RequireSignedSparsePackage) {
+        $requiredFiles += 'VertreeSparse.msix'
+    } elseif ('VertreeSparse.msix' -in $fileNames) {
+        throw 'Unexpected Win11 menu package in an unsigned build.'
+    }
+    foreach ($requiredFile in $requiredFiles) {
         if ($requiredFile -notin $fileNames) {
             throw "Missing Win11 context menu file in MSI: $requiredFile"
         }

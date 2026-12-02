@@ -594,7 +594,7 @@ class AppLocale {
     LocaleKey.settingGnomeMenuUnavailable:
         "GNOME Files extension is unavailable. Install nautilus-python first.",
     LocaleKey.settingGnomeMenuRestartHint: "GNOME Files integration was updated. You may need to restart Files for the change to appear.",
-    LocaleKey.settingWin11MenuMissingPackage: "The Windows 11 menu package is missing. Reinstall Vertree from a signed release.",
+    LocaleKey.settingWin11MenuMissingPackage: "Windows 11 menu files are missing. Reinstall Vertree or extract the complete portable archive.",
     LocaleKey.settingWin11MenuDeploymentPolicy: "Windows blocked the menu package. Check the package signature and your app installation policy.",
     LocaleKey.settingWin11MenuRegistrationFailed:
         "Windows 11 menu registration failed. See the Vertree log for details.",
@@ -901,7 +901,7 @@ class AppLocale {
         "GNOME Files 扩展不可用，请先安装 nautilus-python",
     LocaleKey.settingGnomeMenuRestartHint: "GNOME Files 扩展已更新，可能需要重启“文件”应用后生效",
     LocaleKey.settingWin11MenuMissingPackage:
-        "缺少 Windows 11 菜单包，请使用已签名的发行版重新安装 Vertree。",
+        "缺少 Windows 11 菜单注册文件，请重新安装 Vertree 或完整解压便携包。",
     LocaleKey.settingWin11MenuDeploymentPolicy:
         "Windows 拒绝安装菜单包，请检查包签名和系统的应用安装策略。",
     LocaleKey.settingWin11MenuRegistrationFailed:
@@ -1196,7 +1196,7 @@ class AppLocale {
     LocaleKey.settingGnomeMenuRestartHint:
         "GNOME Files 連携を更新しました。反映には「ファイル」アプリの再起動が必要な場合があります。",
     LocaleKey.settingWin11MenuMissingPackage:
-        "Windows 11 メニューパッケージがありません。署名済みのリリースから Vertree を再インストールしてください。",
+        "Windows 11 メニューの登録ファイルが見つかりません。Vertree を再インストールするか、ポータブル版のアーカイブをすべて展開してください。",
     LocaleKey.settingWin11MenuDeploymentPolicy:
         "Windows がメニューパッケージのインストールを拒否しました。署名とアプリのインストールポリシーを確認してください。",
     LocaleKey.settingWin11MenuRegistrationFailed:

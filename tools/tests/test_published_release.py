@@ -12,8 +12,10 @@ import verify_published_release as verifier
 
 
 class PublishedReleaseTests(unittest.TestCase):
-    def fixtures(self):
-        names = [f"vertree-windows-x64-3.0.0{s}" for s in ("-setup.exe", ".zip", ".msi", ".msix")]
+    def fixtures(self, *, include_msix=True):
+        names = [f"vertree-windows-x64-3.0.0{s}" for s in ("-setup.exe", ".zip", ".msi")]
+        if include_msix:
+            names.append("vertree-windows-x64-3.0.0.msix")
         names += [f"vertree-linux-x64-3.0.0{s}" for s in (".deb", ".rpm", ".tar.gz")]
         names += [f"vertree-macos-arm64-3.0.0{s}" for s in (".dmg", ".zip")]
         bodies = {name: ("fixture:" + name).encode() for name in names}
@@ -51,6 +53,12 @@ class PublishedReleaseTests(unittest.TestCase):
         with patch.object(verifier, "read_url", side_effect=read):
             result = verifier.verify_release("V3.0.0")
         self.assertEqual(len(result["assets"]), len(bodies) - 1)
+
+    def test_accepts_release_without_optional_msix(self):
+        _, bodies, read = self.fixtures(include_msix=False)
+        with patch.object(verifier, "read_url", side_effect=read):
+            result = verifier.verify_release("V3.0.0")
+        self.assertEqual({asset["name"] for asset in result["assets"]}, bodies.keys() - {"SHA256SUMS.txt"})
 
     def test_rejects_drafts_and_incomplete_releases(self):
         release, _, read = self.fixtures()

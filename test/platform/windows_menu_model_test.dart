@@ -28,9 +28,9 @@ class FakeRegistry {
 
 void main() {
   group('Windows 11 menu registration errors', () {
-    test('recognizes a missing signed identity package', () {
+    test('recognizes missing menu registration files', () {
       final error = Win11MenuRegistrationException.fromOutput(
-        'VERTREE_SPARSE_PACKAGE_MISSING: Signed package not found.',
+        'VERTREE_SPARSE_PACKAGE_MISSING: Win11 context menu package files are missing.',
       );
       expect(error.failure, Win11MenuRegistrationFailure.missingPackage);
       expect(error.code, isNull);

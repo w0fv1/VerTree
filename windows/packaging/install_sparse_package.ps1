@@ -34,86 +34,97 @@ if ($CheckRegistration) {
   exit 1
 }
 
-if ([string]::IsNullOrWhiteSpace($IdentityPackagePath)) {
+$explicitPackagePath = -not [string]::IsNullOrWhiteSpace($IdentityPackagePath)
+if (-not $explicitPackagePath) {
   $IdentityPackagePath = Join-Path $ExternalLocation "win11_packaging\VertreeSparse.msix"
 }
-$hasSignedPackage = Test-Path -LiteralPath $IdentityPackagePath -PathType Leaf
-$existing = $registered.Package
-if ($EnsureRegistration -and $currentLocation -eq $ExternalLocation -and
-    (-not $existing.IsDevelopmentMode -or -not $hasSignedPackage)) {
-  return
+
+$manifestPath = Join-Path $PSScriptRoot "sparse\AppxManifest.xml"
+$useLooseManifest = -not (Test-Path -LiteralPath $IdentityPackagePath -PathType Leaf)
+if ($explicitPackagePath -and $useLooseManifest) {
+  throw "VERTREE_SPARSE_PACKAGE_MISSING: Win11 context menu package not found at $IdentityPackagePath."
 }
 
+$existing = $registered.Package
+if ($currentLocation -eq $ExternalLocation) {
+  if ($useLooseManifest -and (-not $Force -or -not $existing.IsDevelopmentMode)) {
+    return
+  }
+  if ($EnsureRegistration -and -not $existing.IsDevelopmentMode) {
+    return
+  }
+}
+
+if ($useLooseManifest) {
+  if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
+    throw "VERTREE_SPARSE_PACKAGE_MISSING: Win11 context menu package files are missing."
+  }
+  if ($null -ne $existing -and -not $existing.IsDevelopmentMode) {
+    throw "A signed Vertree identity is registered for $currentLocation. Use the signed package to move it."
+  }
+}
+
+$packagePath = if ($useLooseManifest) { $manifestPath } else { $IdentityPackagePath }
+$packagePath = (Resolve-Path -LiteralPath $packagePath).ProviderPath
 $deploymentOptions = @{ ForceUpdateFromAnyVersion = $true }
+if ($useLooseManifest) {
+  $deploymentOptions.Register = $true
+}
 if ($CloseRunningApps) {
   $deploymentOptions.ForceApplicationShutdown = $true
 }
 
-if ($hasSignedPackage) {
-  $packagePath = (Resolve-Path -LiteralPath $IdentityPackagePath).ProviderPath
-  $didDeploy = $false
-  try {
-    Add-AppxPackage -Path $packagePath -ExternalLocation $ExternalLocation @deploymentOptions
-    $didDeploy = $true
-  } catch {
-    if (-not $currentLocation -or $_.Exception.Message -notmatch '\b0x80073CFB\b') {
-      throw
-    }
-    if ($currentLocation -eq $ExternalLocation -and -not $existing.IsDevelopmentMode) {
-      return
-    }
-  }
+function Test-DesiredBinding($Registration) {
+  return $Registration.Location -eq $ExternalLocation -and
+    $Registration.Package.IsDevelopmentMode -eq $useLooseManifest
+}
 
-  if ($didDeploy) {
-    $deployed = Get-RegisteredSparsePackage
-    if ($deployed.Location -eq $ExternalLocation -and -not $deployed.Package.IsDevelopmentMode) {
-      return
-    }
-    if (-not $currentLocation -or $deployed.Package.PackageFullName -ne $existing.PackageFullName) {
-      throw "VERTREE_SPARSE_LOCATION_MISMATCH: Windows did not register the signed package at $ExternalLocation."
-    }
-  }
-
-  $previousPackagePath = Join-Path $currentLocation "win11_packaging\VertreeSparse.msix"
-  if ($existing.IsDevelopmentMode) {
-    $previousPackagePath = Join-Path $existing.InstallLocation "AppxManifest.xml"
-  }
-  Remove-AppxPackage -Package $existing.PackageFullName
-  try {
-    Add-AppxPackage -Path $packagePath -ExternalLocation $ExternalLocation @deploymentOptions
-    $deployed = Get-RegisteredSparsePackage
-    if ($deployed.Location -ne $ExternalLocation -or $deployed.Package.IsDevelopmentMode) {
-      throw "VERTREE_SPARSE_LOCATION_MISMATCH: Windows did not register the signed package at $ExternalLocation."
-    }
-  } catch {
-    if (Test-Path -LiteralPath $previousPackagePath -PathType Leaf) {
-      try {
-        if ($existing.IsDevelopmentMode) {
-          $deploymentOptions.Register = $true
-        }
-        Add-AppxPackage -Path $previousPackagePath -ExternalLocation $currentLocation @deploymentOptions
-      } catch {
-        Write-Warning "Could not restore the previous Vertree package registration: $($_.Exception.Message)"
-      }
-    }
+$didDeploy = $false
+try {
+  Add-AppxPackage -Path $packagePath -ExternalLocation $ExternalLocation @deploymentOptions
+  $didDeploy = $true
+} catch {
+  if (-not $currentLocation -or $_.Exception.Message -notmatch '\b0x80073CFB\b') {
     throw
   }
-  return
+  if ((Test-DesiredBinding $registered) -and -not $Force) {
+    return
+  }
 }
 
-if (-not $AllowUnsigned) {
-  throw "VERTREE_SPARSE_PACKAGE_MISSING: Signed Win11 context menu package not found at $IdentityPackagePath."
+$bindingError = "VERTREE_SPARSE_LOCATION_MISMATCH: Windows did not register the package at $ExternalLocation."
+if ($didDeploy) {
+  $deployed = Get-RegisteredSparsePackage
+  if (Test-DesiredBinding $deployed) {
+    return
+  }
+  if (-not $currentLocation -or $deployed.Package.PackageFullName -ne $existing.PackageFullName) {
+    throw $bindingError
+  }
 }
 
-$manifestPath = Join-Path $PSScriptRoot "sparse\AppxManifest.xml"
-if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
-  throw "Development manifest not found at $manifestPath."
+$previousPackagePath = if ($existing.IsDevelopmentMode) {
+  Join-Path $existing.InstallLocation "AppxManifest.xml"
+} else {
+  Join-Path $currentLocation "win11_packaging\VertreeSparse.msix"
 }
-if ($currentLocation -eq $ExternalLocation -and -not $Force) {
-  return
+Remove-AppxPackage -Package $existing.PackageFullName
+try {
+  Add-AppxPackage -Path $packagePath -ExternalLocation $ExternalLocation @deploymentOptions
+  if (-not (Test-DesiredBinding (Get-RegisteredSparsePackage))) {
+    throw $bindingError
+  }
+} catch {
+  if (Test-Path -LiteralPath $previousPackagePath -PathType Leaf) {
+    try {
+      $deploymentOptions.Remove("Register")
+      if ($existing.IsDevelopmentMode) {
+        $deploymentOptions.Register = $true
+      }
+      Add-AppxPackage -Path $previousPackagePath -ExternalLocation $currentLocation @deploymentOptions
+    } catch {
+      Write-Warning "Could not restore the previous Vertree package registration: $($_.Exception.Message)"
+    }
+  }
+  throw
 }
-if ($null -ne $existing -and -not $existing.IsDevelopmentMode) {
-  throw "A signed Vertree identity is already registered. Unregister it before switching to loose development registration."
-}
-
-Add-AppxPackage -Register -Path $manifestPath -ExternalLocation $ExternalLocation @deploymentOptions

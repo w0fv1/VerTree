@@ -121,7 +121,9 @@ pwsh -File windows/build_msix.ps1 -BuildMode Release
 
 产物在 `windows/`。这两条命令生成带 `-dev` 的 EXE 安装器、ZIP、MSI 和 MSIX，用于本地验证。Win11 松散清单和开发脚本也会打入单独的 `-win11-dev.zip`。
 
-正式构建在两条命令上都加 `-OfficialRelease`，并设置 `VERTREE_MSIX_CERTIFICATE_PATH` 和 `VERTREE_MSIX_CERTIFICATE_PASSWORD`。PFX 证书必须包含私钥，证书主题必须匹配 `windows/packaging/sparse/AppxManifest.xml` 的 `Publisher`，目标设备必须信任签名链。EXE、ZIP 和 MSI 会携带已签名的 `VertreeSparse.msix`，独立 MSIX 也会签名。GitHub 标签发布使用仓库 secrets `VERTREE_MSIX_CERTIFICATE_BASE64` 和 `VERTREE_MSIX_CERTIFICATE_PASSWORD`，签名验证失败会中止发布。开发包仅保留在 Actions 工件。
+正式构建使用 `windows/build.ps1 -OfficialRelease` 生成 EXE、ZIP 和 MSI。缺少证书时仍会发布这三种格式，包内保留 Win11 菜单 DLL、注册脚本和松散清单，注册能否成功取决于目标设备的应用部署策略。独立 MSIX 仅在提供签名证书时发布。
+
+有证书时，设置 `VERTREE_MSIX_CERTIFICATE_PATH` 和 `VERTREE_MSIX_CERTIFICATE_PASSWORD`，并以 `-OfficialRelease` 执行两条构建命令。PFX 必须包含私钥，证书主题必须匹配 `windows/packaging/sparse/AppxManifest.xml` 的 `Publisher`，目标设备必须信任签名链。EXE、ZIP 和 MSI 会携带已签名的 `VertreeSparse.msix`，独立 MSIX 也会签名。GitHub 标签发布从仓库 secrets `VERTREE_MSIX_CERTIFICATE_BASE64` 和 `VERTREE_MSIX_CERTIFICATE_PASSWORD` 读取证书。提供证书后，签名或签名验证失败会中止发布。开发包保留在 Actions 工件。
 
 ### macOS
 
