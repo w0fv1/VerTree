@@ -21,7 +21,7 @@ namespace Vertree
 {
     public static class PackagePath
     {
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        [DllImport("KernelBase.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
         private static extern int GetPackagePathByFullName2(
             string packageFullName, int packagePathType, ref uint pathLength, StringBuilder path);
 
