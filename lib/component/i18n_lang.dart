@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:vertree/platform/platform_integration.dart';
+import 'package:vertree/platform/windows_menu_model.dart';
 
 import 'configer.dart';
 
@@ -99,6 +100,7 @@ enum LocaleKey {
   brandExpressMenuPromptLater,
   brandExpressMenuPromptEnable,
   brandSetupPartialFailedBody,
+  brandSetupLegacyMenuFallback,
   brandAnnouncementTitle,
   brandAnnouncementClose,
   brandAnnouncementDontShowAgain,
@@ -131,7 +133,6 @@ enum LocaleKey {
   settingEnvironmentGroup,
   settingEnvironmentDescription,
   settingTraySupportTitle,
-  settingWin11MenuEnvironmentTitle,
   settingAppearanceGroup,
   settingIntegrationsGroup,
   settingResourcesGroup,
@@ -185,10 +186,9 @@ enum LocaleKey {
   settingGnomeMenuUpdated,
   settingGnomeMenuUnavailable,
   settingGnomeMenuRestartHint,
-  settingWin11MenuNeedsIdentity,
-  settingWin11IdentityRequired,
-  settingCopyRegisterCommand,
-  settingCopyRefreshCommand,
+  settingWin11MenuMissingPackage,
+  settingWin11MenuDeploymentPolicy,
+  settingWin11MenuRegistrationFailed,
   settingCopyConfigCommand,
   settingCopyAssistCommand,
   settingOpenUrlFailed,
@@ -399,6 +399,20 @@ class AppLocale {
     return langMap[key] ?? _zhCn[key] ?? _en[key] ?? key.name;
   }
 
+  String win11MenuRegistrationMessage(Win11MenuRegistrationException error) {
+    final key = switch (error.failure) {
+      Win11MenuRegistrationFailure.missingPackage =>
+        LocaleKey.settingWin11MenuMissingPackage,
+      Win11MenuRegistrationFailure.policy =>
+        LocaleKey.settingWin11MenuDeploymentPolicy,
+      Win11MenuRegistrationFailure.other =>
+        LocaleKey.settingWin11MenuRegistrationFailed,
+    };
+    final message = getText(key);
+    final code = error.code;
+    return code == null ? message : '$message ($code)';
+  }
+
   static const Map<LocaleKey, String> _en = {
     LocaleKey.registryPreviewKeyName: 'Preview file · Vertree',
     LocaleKey.settingAddPreviewMenu: 'Preview file',
@@ -477,8 +491,9 @@ class AppLocale {
         'This changes the system context menu and may require administrator permission.',
     LocaleKey.brandExpressMenuPromptLater: 'Later',
     LocaleKey.brandExpressMenuPromptEnable: 'Enable',
-    LocaleKey.brandSetupPartialFailedBody:
-        'Setup completed partially. Please retry in Settings and review platform integration support.',
+    LocaleKey.brandSetupPartialFailedBody: 'Setup completed partially. Please retry in Settings and review platform integration support.',
+    LocaleKey.brandSetupLegacyMenuFallback:
+        'Vertree enabled the classic menu under Show more options.',
     LocaleKey.brandAnnouncementTitle: 'Announcement',
     LocaleKey.brandAnnouncementClose: 'Close',
     LocaleKey.brandAnnouncementDontShowAgain: 'Do not show again',
@@ -517,8 +532,6 @@ class AppLocale {
     LocaleKey.settingEnvironmentDescription:
         "Install dependencies, complete desktop integration, and finish any manual setup here. These guidance cards disappear automatically once the environment is ready.",
     LocaleKey.settingTraySupportTitle: "Tray support",
-    LocaleKey.settingWin11MenuEnvironmentTitle:
-        "Windows 11 context menu environment",
     LocaleKey.settingAppearanceGroup: "Appearance",
     LocaleKey.settingIntegrationsGroup: "System Integration",
     LocaleKey.settingResourcesGroup: "Resources",
@@ -580,14 +593,11 @@ class AppLocale {
         "GNOME Files context menu has been updated",
     LocaleKey.settingGnomeMenuUnavailable:
         "GNOME Files extension is unavailable. Install nautilus-python first.",
-    LocaleKey.settingGnomeMenuRestartHint:
-        "GNOME Files integration was updated. You may need to restart Files for the change to appear.",
-    LocaleKey.settingWin11MenuNeedsIdentity:
-        "Windows 11 menu registration failed. Make sure Vertree is fully installed and allow the admin prompt.",
-    LocaleKey.settingWin11IdentityRequired:
-        "The Windows 11 menu can be registered directly by the installer build. If Explorer still does not refresh, run the refresh command once.",
-    LocaleKey.settingCopyRegisterCommand: "Copy register command",
-    LocaleKey.settingCopyRefreshCommand: "Copy refresh command",
+    LocaleKey.settingGnomeMenuRestartHint: "GNOME Files integration was updated. You may need to restart Files for the change to appear.",
+    LocaleKey.settingWin11MenuMissingPackage: "The Windows 11 menu package is missing. Reinstall Vertree from a signed release.",
+    LocaleKey.settingWin11MenuDeploymentPolicy: "Windows blocked the menu package. Check the package signature and your app installation policy.",
+    LocaleKey.settingWin11MenuRegistrationFailed:
+        "Windows 11 menu registration failed. See the Vertree log for details.",
     LocaleKey.settingCopyConfigCommand: "Copy setup command",
     LocaleKey.settingCopyAssistCommand: "Copy helper command",
     LocaleKey.settingOpenUrlFailed: "Unable to open %a",
@@ -798,6 +808,7 @@ class AppLocale {
     LocaleKey.brandExpressMenuPromptLater: '稍后',
     LocaleKey.brandExpressMenuPromptEnable: '启用',
     LocaleKey.brandSetupPartialFailedBody: '初始化部分失败，请在设置页面重试并检查平台集成能力。',
+    LocaleKey.brandSetupLegacyMenuFallback: '已启用“显示更多选项”里的 Vertree 经典菜单。',
     LocaleKey.brandAnnouncementTitle: '公告',
     LocaleKey.brandAnnouncementClose: '关闭',
     LocaleKey.brandAnnouncementDontShowAgain: '不再显示',
@@ -834,7 +845,6 @@ class AppLocale {
     LocaleKey.settingEnvironmentDescription:
         "依赖安装、环境配置和需要手动处理的系统集成都集中放在这里。完成后，这些引导卡片会自动消失。",
     LocaleKey.settingTraySupportTitle: "托盘支持",
-    LocaleKey.settingWin11MenuEnvironmentTitle: "Windows 11 新菜单环境",
     LocaleKey.settingAppearanceGroup: "界面与外观",
     LocaleKey.settingIntegrationsGroup: "系统集成",
     LocaleKey.settingResourcesGroup: "资源与文件",
@@ -890,12 +900,12 @@ class AppLocale {
     LocaleKey.settingGnomeMenuUnavailable:
         "GNOME Files 扩展不可用，请先安装 nautilus-python",
     LocaleKey.settingGnomeMenuRestartHint: "GNOME Files 扩展已更新，可能需要重启“文件”应用后生效",
-    LocaleKey.settingWin11MenuNeedsIdentity:
-        "Win11 新菜单注册失败，请确认已安装完整 Vertree 并允许管理员授权",
-    LocaleKey.settingWin11IdentityRequired:
-        "Windows 11 新菜单默认可由安装版直接注册；如果 Explorer 没有刷新，可再执行一次刷新命令。",
-    LocaleKey.settingCopyRegisterCommand: "复制注册命令",
-    LocaleKey.settingCopyRefreshCommand: "复制刷新命令",
+    LocaleKey.settingWin11MenuMissingPackage:
+        "缺少 Windows 11 菜单包，请使用已签名的发行版重新安装 Vertree。",
+    LocaleKey.settingWin11MenuDeploymentPolicy:
+        "Windows 拒绝安装菜单包，请检查包签名和系统的应用安装策略。",
+    LocaleKey.settingWin11MenuRegistrationFailed:
+        "Windows 11 菜单注册失败，详细原因见 Vertree 日志。",
     LocaleKey.settingCopyConfigCommand: "复制配置命令",
     LocaleKey.settingCopyAssistCommand: "复制辅助命令",
     LocaleKey.settingOpenUrlFailed: "无法打开 %a",
@@ -1092,6 +1102,8 @@ class AppLocale {
     LocaleKey.brandExpressMenuPromptEnable: '有効にする',
     LocaleKey.brandSetupPartialFailedBody:
         '初期設定の一部に失敗しました。設定画面から再試行し、プラットフォーム連携の状態を確認してください。',
+    LocaleKey.brandSetupLegacyMenuFallback:
+        '「その他のオプションを表示」で Vertree の従来のメニューを有効にしました。',
     LocaleKey.brandAnnouncementTitle: 'お知らせ',
     LocaleKey.brandAnnouncementClose: '閉じる',
     LocaleKey.brandAnnouncementDontShowAgain: '今後は表示しない',
@@ -1129,7 +1141,6 @@ class AppLocale {
     LocaleKey.settingEnvironmentDescription:
         "依存関係の導入、デスクトップ連携、手動セットアップが必要な項目をここにまとめています。環境が整うと、これらの案内カードは自動で消えます。",
     LocaleKey.settingTraySupportTitle: "トレイ対応",
-    LocaleKey.settingWin11MenuEnvironmentTitle: "Windows 11 コンテキストメニュー環境",
     LocaleKey.settingAppearanceGroup: "外観",
     LocaleKey.settingIntegrationsGroup: "システム連携",
     LocaleKey.settingResourcesGroup: "リソース",
@@ -1184,12 +1195,12 @@ class AppLocale {
         "GNOME Files 拡張が利用できません。先に nautilus-python をインストールしてください。",
     LocaleKey.settingGnomeMenuRestartHint:
         "GNOME Files 連携を更新しました。反映には「ファイル」アプリの再起動が必要な場合があります。",
-    LocaleKey.settingWin11MenuNeedsIdentity:
-        "Windows 11 メニューの登録に失敗しました。Vertree が完全にインストールされ、管理者権限を許可したか確認してください",
-    LocaleKey.settingWin11IdentityRequired:
-        "Windows 11 の新しいメニューは通常のインストーラー版でも直接登録できます。Explorer が更新されない場合だけ更新コマンドを実行してください。",
-    LocaleKey.settingCopyRegisterCommand: "登録コマンドをコピー",
-    LocaleKey.settingCopyRefreshCommand: "更新コマンドをコピー",
+    LocaleKey.settingWin11MenuMissingPackage:
+        "Windows 11 メニューパッケージがありません。署名済みのリリースから Vertree を再インストールしてください。",
+    LocaleKey.settingWin11MenuDeploymentPolicy:
+        "Windows がメニューパッケージのインストールを拒否しました。署名とアプリのインストールポリシーを確認してください。",
+    LocaleKey.settingWin11MenuRegistrationFailed:
+        "Windows 11 メニューを登録できませんでした。詳しくは Vertree のログを確認してください。",
     LocaleKey.settingCopyConfigCommand: "設定コマンドをコピー",
     LocaleKey.settingCopyAssistCommand: "補助コマンドをコピー",
     LocaleKey.settingOpenUrlFailed: "%a を開けませんでした",

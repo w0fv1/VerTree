@@ -76,9 +76,28 @@ jobs:
     name: Windows
     runs-on: windows-2022
     needs: meta
+    env:
+      WINDOWS_BUILD_MODE: ${{ inputs.build_mode || 'Release' }}
+      WINDOWS_ARTIFACT_SUFFIX: ${{ github.ref_type != 'tag' && '-dev' || '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+
+      - name: Prepare official MSIX signing certificate
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        env:
+          VERTREE_MSIX_CERTIFICATE_BASE64: ${{ secrets.VERTREE_MSIX_CERTIFICATE_BASE64 }}
+        run: |
+          if ($env:WINDOWS_BUILD_MODE -ne 'Release') {
+            throw 'Official Windows packages must use Release mode.'
+          }
+          if ([string]::IsNullOrWhiteSpace($env:VERTREE_MSIX_CERTIFICATE_BASE64)) {
+            throw 'Set VERTREE_MSIX_CERTIFICATE_BASE64 to publish signed Windows packages.'
+          }
+          $certPath = Join-Path $env:RUNNER_TEMP "vertree-msix-signing.pfx"
+          [System.IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:VERTREE_MSIX_CERTIFICATE_BASE64))
+          "VERTREE_MSIX_CERTIFICATE_PATH=$certPath" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Checkout pinned Filee source
         run: git submodule update --init vendor/filee-source
@@ -164,31 +183,17 @@ jobs:
         shell: pwsh
         run: choco install wixtoolset -y --no-progress
 
-      - name: Prepare MSIX signing certificate
-        shell: pwsh
-        env:
-          VERTREE_MSIX_CERTIFICATE_BASE64: ${{ secrets.VERTREE_MSIX_CERTIFICATE_BASE64 }}
-          VERTREE_MSIX_CERTIFICATE_PASSWORD: ${{ secrets.VERTREE_MSIX_CERTIFICATE_PASSWORD }}
-        run: |
-          if ([string]::IsNullOrWhiteSpace($env:VERTREE_MSIX_CERTIFICATE_BASE64)) {
-            Write-Host "No MSIX signing certificate secret configured; sparse identity package signing will be skipped."
-            exit 0
-          }
-          $certPath = Join-Path $env:RUNNER_TEMP "vertree-msix-signing.pfx"
-          [System.IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:VERTREE_MSIX_CERTIFICATE_BASE64))
-          "VERTREE_MSIX_CERTIFICATE_PATH=$certPath" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "VERTREE_MSIX_CERTIFICATE_PASSWORD=$env:VERTREE_MSIX_CERTIFICATE_PASSWORD" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-
       - name: Build Windows artifacts
         shell: pwsh
+        env:
+          VERTREE_MSIX_CERTIFICATE_PASSWORD: ${{ secrets.VERTREE_MSIX_CERTIFICATE_PASSWORD }}
         run: |
-          $mode = "${{ github.event.inputs.build_mode }}"
-          if ([string]::IsNullOrWhiteSpace($mode)) { $mode = "Release" }
-          pwsh -NoProfile -ExecutionPolicy Bypass -File windows/build.ps1 -BuildMode $mode
+          $official = $env:GITHUB_REF_TYPE -eq 'tag'
+          ./windows/build.ps1 -BuildMode $env:WINDOWS_BUILD_MODE -OfficialRelease:$official
 
       - name: Verify MSI installation and uninstall
         shell: pwsh
-        run: ./windows/installer/Test-Msi.ps1 -Path "windows/vertree-windows-x64-${{ needs.meta.outputs.version }}.msi" -InstallOnCI
+        run: ./windows/installer/Test-Msi.ps1 -Path "windows/vertree-windows-x64-${{ needs.meta.outputs.version }}${{ env.WINDOWS_ARTIFACT_SUFFIX }}.msi" -InstallOnCI
 
       - name: Upload MSI test logs
         if: always()
@@ -200,27 +205,42 @@ jobs:
 
       - name: Build Windows MSIX artifact
         shell: pwsh
+        env:
+          VERTREE_MSIX_CERTIFICATE_PASSWORD: ${{ secrets.VERTREE_MSIX_CERTIFICATE_PASSWORD }}
         run: |
-          $mode = "${{ github.event.inputs.build_mode }}"
-          if ([string]::IsNullOrWhiteSpace($mode)) { $mode = "Release" }
-          pwsh -NoProfile -ExecutionPolicy Bypass -File windows/build_msix.ps1 -BuildMode $mode
+          $official = $env:GITHUB_REF_TYPE -eq 'tag'
+          ./windows/build_msix.ps1 -BuildMode $env:WINDOWS_BUILD_MODE -OfficialRelease:$official
+
+      - name: Remove signing certificate
+        if: always() && github.ref_type == 'tag'
+        shell: pwsh
+        run: |
+          $certPath = Join-Path $env:RUNNER_TEMP "vertree-msix-signing.pfx"
+          Remove-Item -LiteralPath $certPath -ErrorAction SilentlyContinue
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v6
         with:
-          name: vertree-windows-${{ needs.meta.outputs.version }}
+          name: vertree-windows-${{ needs.meta.outputs.version }}${{ env.WINDOWS_ARTIFACT_SUFFIX }}
           path: |
-            windows/vertree-windows-x64-${{ needs.meta.outputs.version }}-setup.exe
-            windows/vertree-windows-x64-${{ needs.meta.outputs.version }}.zip
-            windows/vertree-windows-x64-${{ needs.meta.outputs.version }}.msi
-            windows/vertree-windows-x64-${{ needs.meta.outputs.version }}-symbols.zip
-            windows/vertree-windows-x64-${{ needs.meta.outputs.version }}-win11-dev.zip
+            windows/vertree-windows-x64-${{ needs.meta.outputs.version }}${{ env.WINDOWS_ARTIFACT_SUFFIX }}-setup.exe
+            windows/vertree-windows-x64-${{ needs.meta.outputs.version }}${{ env.WINDOWS_ARTIFACT_SUFFIX }}.zip
+            windows/vertree-windows-x64-${{ needs.meta.outputs.version }}${{ env.WINDOWS_ARTIFACT_SUFFIX }}.msi
+            windows/vertree-windows-x64-${{ needs.meta.outputs.version }}${{ env.WINDOWS_ARTIFACT_SUFFIX }}-symbols.zip
+          if-no-files-found: error
+
+      - name: Upload Windows 11 development bundle
+        uses: actions/upload-artifact@v6
+        with:
+          name: vertree-windows-win11-dev-${{ needs.meta.outputs.version }}
+          path: windows/vertree-windows-x64-${{ needs.meta.outputs.version }}-win11-dev.zip
+          if-no-files-found: error
 
       - name: Upload Windows MSIX artifact
         uses: actions/upload-artifact@v6
         with:
-          name: vertree-windows-msix-${{ needs.meta.outputs.version }}
-          path: windows/vertree-windows-x64-${{ needs.meta.outputs.version }}.msix
+          name: vertree-windows-msix-${{ needs.meta.outputs.version }}${{ env.WINDOWS_ARTIFACT_SUFFIX }}
+          path: windows/vertree-windows-x64-${{ needs.meta.outputs.version }}${{ env.WINDOWS_ARTIFACT_SUFFIX }}.msix
           if-no-files-found: error
 
   linux:
@@ -444,6 +464,7 @@ jobs:
 
           find release-artifacts -type f -name 'vertree-*' -print0 | while IFS= read -r -d '' file; do
             case "$(basename "$file")" in
+              vertree-windows-*-win11-dev.zip) continue ;;
               *.exe|*.zip|*.msi|*.msix|*.dmg|*.tar.gz|*.deb|*.rpm)
                 cp "$file" "release-assets/$(basename "$file")" ;;
             esac

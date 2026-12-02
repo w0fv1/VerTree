@@ -50,7 +50,7 @@ Type: files; Name: "{commonprograms}\Vertree.lnk"
 Type: files; Name: "{commondesktop}\Vertree.lnk"
 
 [Run]
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\win11_packaging\install_sparse_package.ps1"" -ExternalLocation ""{app}"" -AllowUnsigned -Force"; StatusMsg: "Registering Windows 11 context menu..."; Flags: runhidden waituntilterminated; Check: Win11PackagingScriptExists
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\win11_packaging\install_sparse_package.ps1"" -ExternalLocation ""{app}"" -CloseRunningApps"; StatusMsg: "Registering Windows 11 context menu..."; Flags: runhidden waituntilterminated runasoriginaluser; Check: CanRegisterWin11Menu
 Filename: "{app}\vertree.exe"; Description: "Launch Vertree"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [UninstallDelete]
@@ -58,9 +58,15 @@ Type: filesandordirs; Name: "{app}"
 
 [Code]
 
-function Win11PackagingScriptExists(): Boolean;
+function CanRegisterWin11Menu(): Boolean;
+var
+  Version: TWindowsVersion;
 begin
-  Result := FileExists(ExpandConstant('{app}\win11_packaging\install_sparse_package.ps1'));
+  GetWindowsVersionEx(Version);
+  Result := (Version.Build >= 22000) and
+    (Version.ProductType = VER_NT_WORKSTATION) and
+    FileExists(ExpandConstant('{app}\win11_packaging\install_sparse_package.ps1')) and
+    FileExists(ExpandConstant('{app}\win11_packaging\VertreeSparse.msix'));
 end;
 
 function Win11UninstallPackagingScriptExists(): Boolean;
@@ -119,8 +125,10 @@ begin
     if Win11UninstallPackagingScriptExists() then
     begin
       Exec(
-        'powershell.exe',
-        '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\win11_packaging\uninstall_sparse_package.ps1') + '"',
+        ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+        '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' +
+          ExpandConstant('{app}\win11_packaging\uninstall_sparse_package.ps1') + '" -ExternalLocation "' +
+          ExpandConstant('{app}') + '"',
         '',
         SW_HIDE,
         ewWaitUntilTerminated,

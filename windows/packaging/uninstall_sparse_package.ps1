@@ -1,14 +1,14 @@
 param(
-  [string]$PackageName = "w0fv1.vertree"
+  [Parameter(Mandatory = $true)]
+  [string]$ExternalLocation
 )
 
 $ErrorActionPreference = "Stop"
 
-$pkg = Get-AppxPackage -Name $PackageName
-if ($null -eq $pkg) {
-  Write-Host "Package not found: $PackageName"
-  exit 0
-}
+. (Join-Path $PSScriptRoot "sparse_package_registration.ps1")
 
-Write-Host "Removing package: $($pkg.PackageFullName)"
-Remove-AppxPackage -Package $pkg.PackageFullName
+$registered = Get-RegisteredSparsePackage
+$target = (Resolve-Path -LiteralPath $ExternalLocation).ProviderPath.TrimEnd('\')
+if ($registered.Location -eq $target) {
+  Remove-AppxPackage -Package $registered.Package.PackageFullName
+}

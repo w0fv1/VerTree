@@ -119,9 +119,9 @@ pwsh -File windows/build.ps1 -BuildMode Release
 pwsh -File windows/build_msix.ps1 -BuildMode Release
 ```
 
-产物在 `windows/`，文件名前缀为 `vertree-windows-x64-<version>`，由对应脚本生成 EXE 安装器、ZIP、MSI，以及另行构建的 MSIX 和可用调试包。是否发布成功，以 Release 实际附件为准。
+产物在 `windows/`。这两条命令生成带 `-dev` 的 EXE 安装器、ZIP、MSI 和 MSIX，用于本地验证。Win11 松散清单和开发脚本也会打入单独的 `-win11-dev.zip`。
 
-Windows 11 新菜单需要包身份。分发使用 sparse MSIX 时，目标设备需要信任签名证书；本地开发环境可注册 loose manifest，但这不保证干净终端设备可用。构建脚本接受 `VERTREE_MSIX_CERTIFICATE_PATH` 和 `VERTREE_MSIX_CERTIFICATE_PASSWORD`，CI 对应使用仓库证书 secrets。未签名包仅适合相应开发流程，不能据此保证新设备的 Win11 菜单注册成功。
+正式构建在两条命令上都加 `-OfficialRelease`，并设置 `VERTREE_MSIX_CERTIFICATE_PATH` 和 `VERTREE_MSIX_CERTIFICATE_PASSWORD`。PFX 证书必须包含私钥，证书主题必须匹配 `windows/packaging/sparse/AppxManifest.xml` 的 `Publisher`，目标设备必须信任签名链。EXE、ZIP 和 MSI 会携带已签名的 `VertreeSparse.msix`，独立 MSIX 也会签名。GitHub 标签发布使用仓库 secrets `VERTREE_MSIX_CERTIFICATE_BASE64` 和 `VERTREE_MSIX_CERTIFICATE_PASSWORD`，签名验证失败会中止发布。开发包仅保留在 Actions 工件。
 
 ### macOS
 

@@ -6,8 +6,6 @@ import 'package:vertree/component/ver_tree_registry_helper.dart' as registry;
 import 'package:vertree/component/configer.dart';
 import 'package:vertree/component/i18n_lang.dart';
 import 'package:vertree/component/app_logger.dart';
-import 'package:vertree/utils/windows_package_identity.dart'
-    deferred as package_identity;
 
 class WindowsRegistryBridge {
   static late registry.VerTreeRegistryService _registryService;
@@ -27,7 +25,6 @@ class WindowsRegistryBridge {
   static Future<void> _ensureLoaded() async {
     if (_loaded) return;
     await elevated_task.loadLibrary();
-    await package_identity.loadLibrary();
     _loaded = true;
   }
 
@@ -135,16 +132,19 @@ class WindowsRegistryBridge {
     );
   }
 
-  static Future<bool> applyInitialSetup() async {
+  static Future<bool> applyInitialSetup({
+    required void Function(Win11MenuRegistrationException) onLegacyMenuFallback,
+  }) async {
     if (!Platform.isWindows) return true;
     await _ensureLoaded();
-    return _registryService.applyInitialSetup();
+    return _registryService.applyInitialSetup(
+      onLegacyMenuFallback: onLegacyMenuFallback,
+    );
   }
 
-  static Future<bool> addWin11ContextMenuHandler() async {
-    if (!Platform.isWindows) return false;
+  static Future<void> addWin11ContextMenuHandler() async {
     await _ensureLoaded();
-    return _registryService.addWin11ContextMenuHandler();
+    await _registryService.addWin11ContextMenuHandler();
   }
 
   static Future<bool> removeWin11ContextMenuHandler() async {
@@ -162,11 +162,5 @@ class WindowsRegistryBridge {
   static Future<void> notifyMenuPreferencesChanged() async {
     if (!Platform.isWindows) return;
     _registryService.notifyMenuPreferencesChanged();
-  }
-
-  static Future<bool> isWin11PackagedOrRegistered() async {
-    if (!Platform.isWindows) return false;
-    await _ensureLoaded();
-    return package_identity.WindowsPackageIdentity.isPackagedOrRegistered();
   }
 }

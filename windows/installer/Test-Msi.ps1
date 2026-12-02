@@ -1,5 +1,6 @@
 param(
     [Parameter(Mandatory)][string]$Path,
+    [switch]$RequireWin11MenuPayload,
     [switch]$InstallOnCI
 )
 
@@ -36,6 +37,21 @@ function Assert-MsiRow([string]$Query, [string]$Message) {
         if ($null -ne $checkView) { $checkView.Close() }
         foreach ($item in @($checkRecord, $checkView)) {
             if ($null -ne $item) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($item) }
+        }
+    }
+}
+if ($RequireWin11MenuPayload) {
+    $fileView = $db.OpenView('SELECT `FileName` FROM `File`')
+    $fileView.Execute()
+    $fileNames = while ($fileRecord = $fileView.Fetch()) {
+        ($fileRecord.StringData(1) -split '\|')[-1]
+        [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($fileRecord)
+    }
+    $fileView.Close()
+    [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($fileView)
+    foreach ($requiredFile in @('vertree_context_menu.dll', 'install_sparse_package.ps1', 'sparse_package_registration.ps1', 'VertreeSparse.msix')) {
+        if ($requiredFile -notin $fileNames) {
+            throw "Missing Win11 context menu file in MSI: $requiredFile"
         }
     }
 }

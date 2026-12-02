@@ -10,6 +10,7 @@ import 'package:vertree/platform/windows_menu_model.dart';
 import 'package:vertree/utils/windows_package_identity.dart';
 import 'package:vertree/utils/windows_registry_util.dart';
 import 'package:vertree/utils/windows_shell_notify.dart';
+import 'package:vertree/utils/windows_version.dart';
 
 class VerTreeRegistryService {
   VerTreeRegistryService({
@@ -21,7 +22,6 @@ class VerTreeRegistryService {
   final AppLocale appLocale;
   final AppLogger logger;
   static const legacyMenuCollapsedConfigKey = 'legacyMenuCollapsed';
-  static const _selectionKey = 'windowsLegacyMenuActions';
   static const appName = 'VerTree';
   static const runRegistryPath =
       r'Software\Microsoft\Windows\CurrentVersion\Run';
@@ -33,7 +33,7 @@ class VerTreeRegistryService {
   );
 
   Set<WindowsMenuAction> _selection() {
-    final saved = configer.toJson()[_selectionKey];
+    final saved = configer.toJson()[WindowsMenuPlan.selectionKey];
     if (saved is List) {
       return WindowsMenuAction.values
           .where((action) => saved.contains(action.name))
@@ -73,7 +73,12 @@ class VerTreeRegistryService {
       _apply(_selection(), collapsed: collapsed);
 
   void reAddContextMenu() {
-    if (!_apply(_selection(), collapsed: _collapsed, cleanMachine: false)) {
+    if (!_apply(
+      _selection(),
+      collapsed: _collapsed,
+      cleanMachine: false,
+      persistPreferences: false,
+    )) {
       logger.error('同步右键菜单失败');
     }
   }
@@ -115,6 +120,7 @@ class VerTreeRegistryService {
     Set<WindowsMenuAction> selected, {
     required bool collapsed,
     bool cleanMachine = true,
+    bool persistPreferences = true,
   }) {
     final dll = path.join(FileUtils.appDirPath(), 'vertree_context_menu.dll');
     for (final action in selected.where((action) => action.isFileTool)) {
@@ -187,8 +193,13 @@ class VerTreeRegistryService {
       }
     }
     if (cleanMachine && !_cleanMachineMenus()) return false;
-    configer.set(_selectionKey, selected.map((action) => action.name).toList());
-    configer.set(legacyMenuCollapsedConfigKey, collapsed);
+    if (persistPreferences) {
+      configer.set(
+        WindowsMenuPlan.selectionKey,
+        selected.map((action) => action.name).toList(),
+      );
+      configer.set(legacyMenuCollapsedConfigKey, collapsed);
+    }
     WindowsShellNotify.associationsChanged();
     return true;
   }
@@ -204,13 +215,42 @@ class VerTreeRegistryService {
     );
   }
 
-  bool applyInitialSetup() {
-    final menus = applyLegacyMenusWithLayout(true, collapsed: _collapsed);
+  Future<bool> applyInitialSetup({
+    required void Function(Win11MenuRegistrationException) onLegacyMenuFallback,
+  }) async {
+    Win11MenuRegistrationException? modernFailure;
+    final menus = await applyInitialWindowsMenu(
+      supportsModernMenu: WindowsVersion.supportsModernContextMenu,
+      config: configer.toJson(),
+      enableModernMenu: () async {
+        try {
+          await addWin11ContextMenuHandler();
+          return true;
+        } on Win11MenuRegistrationException catch (error) {
+          logger.error('Cannot set up modern Windows menu: $error');
+          modernFailure = error;
+          return false;
+        }
+      },
+      enableLegacyMenu: () => applyLegacyMenus(true),
+    );
+    final failure = modernFailure;
+    if (menus && failure != null) onLegacyMenuFallback(failure);
     final autoStart = enableAutoStart();
     return menus && autoStart;
   }
 
-  bool addWin11ContextMenuHandler({bool allowElevation = true}) {
+  Future<void> addWin11ContextMenuHandler() async {
+    if (!WindowsVersion.supportsModernContextMenu) {
+      throw const Win11MenuRegistrationException(
+        Win11MenuRegistrationFailure.other,
+        'The modern context menu requires Windows 11.',
+      );
+    }
+    if (!WindowsPackageIdentity.isPackaged()) {
+      await WindowsPackageIdentity.register(FileUtils.appDirPath());
+    }
+
     if (RegistryHelper.checkWin11ContextMenuHandler(
       win11HandlerName,
       win11HandlerClsid,
@@ -219,36 +259,21 @@ class VerTreeRegistryService {
         win11HandlerName,
         win11HandlerClsid,
       );
-      if (!_retryWithElevation(
+      _retryWithElevation(
         actionName: '清理旧 Win11 菜单注册',
         success: cleaned,
-        allowElevation: allowElevation,
+        allowElevation: true,
         operation: ElevatedTaskRunner.opRemoveWin11Menu,
         payload: {'handlerName': win11HandlerName, 'clsid': win11HandlerClsid},
-      )) {
-        return false;
-      }
+      );
     }
-    if (!WindowsPackageIdentity.isPackagedOrRegistered() &&
-        !_runWin11PackagingScriptElevated(
-          'install_sparse_package.ps1',
-          arguments: [
-            '-ExternalLocation',
-            FileUtils.appDirPath(),
-            '-AllowUnsigned',
-            '-Force',
-          ],
-        )) {
-      return false;
-    }
-    configer.set('win11MenuEnabled', true);
+    configer.set(Windows11MenuPreferences.enabledKey, true);
     WindowsShellNotify.associationsChanged();
-    return true;
   }
 
-  bool removeWin11ContextMenuHandler({bool allowElevation = true}) {
+  bool removeWin11ContextMenuHandler() {
     // Package identity is managed by the installer; the shell extension reads this flag.
-    configer.set('win11MenuEnabled', false);
+    configer.set(Windows11MenuPreferences.enabledKey, false);
     WindowsShellNotify.associationsChanged();
     return true;
   }
@@ -256,10 +281,12 @@ class VerTreeRegistryService {
   void notifyMenuPreferencesChanged() =>
       WindowsShellNotify.associationsChanged();
 
-  bool checkWin11ContextMenuHandler() =>
-      WindowsPackageIdentity.isPackagedOrRegistered();
-  String _win11PackagingDir() =>
-      path.join(FileUtils.appDirPath(), 'win11_packaging');
+  Future<bool> checkWin11ContextMenuHandler() async =>
+      WindowsVersion.supportsModernContextMenu &&
+      await WindowsPackageIdentity.isPackagedOrRegistered(
+        FileUtils.appDirPath(),
+      );
+
   bool _retryWithElevation({
     required String actionName,
     required bool success,
@@ -323,30 +350,5 @@ class VerTreeRegistryService {
 
   bool isAutoStartEnabled() {
     return RegistryHelper.isAutoStartEnabled(runRegistryPath, appName);
-  }
-
-  bool _runWin11PackagingScriptElevated(
-    String scriptName, {
-    List<String> arguments = const [],
-  }) {
-    final scriptPath = path.join(_win11PackagingDir(), scriptName);
-    if (!File(scriptPath).existsSync()) {
-      logger.error('Win11 新菜单脚本不存在: $scriptPath');
-      return false;
-    }
-
-    logger.info('Win11 新菜单注册需要管理员权限，正在请求 UAC 授权...');
-    final success = ElevatedTaskRunner.runTaskSync(
-      ElevatedTaskRunner.opInstallWin11Package,
-      payload: {'scriptPath': scriptPath, 'arguments': arguments},
-    );
-    if (success) {
-      logger.info('Win11 新菜单脚本提权执行成功: $scriptName');
-    } else {
-      logger.error(
-        'Win11 新菜单脚本提权执行失败: $scriptName ${ElevatedTaskRunner.lastError ?? "unknown error"}',
-      );
-    }
-    return success;
   }
 }
