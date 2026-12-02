@@ -30,6 +30,7 @@ class WindowsMenuEntry {
 
 /// A declarative plan shared by setup, item toggles, layout changes and refresh.
 class WindowsMenuPlan {
+  static const selectionKey = 'windowsLegacyMenuActions';
   static const rootKey = 'RegistryVerTreeLegacyRoot';
   static List<String> get obsoleteKeys => [
     'RegistryVerTreeExpressBackup',
@@ -85,6 +86,7 @@ class WindowsMenuPlan {
 /// Modern Explorer menu selection in settings.json. Missing values use the
 /// current default; an explicit empty selection stays empty. No legacy import.
 class Windows11MenuPreferences {
+  static const enabledKey = 'win11MenuEnabled';
   static const selectionKey = 'windows11MenuActions';
   Windows11MenuPreferences(Iterable<WindowsMenuAction> actions)
     : actions = Set.unmodifiable(actions);
@@ -118,4 +120,63 @@ class Windows11MenuPreferences {
     for (final action in WindowsMenuAction.values)
       if (actions.contains(action)) action.name,
   ];
+}
+
+Future<bool> applyInitialWindowsMenu({
+  required bool supportsModernMenu,
+  required Map<String, dynamic> config,
+  required Future<bool> Function() enableModernMenu,
+  required bool Function() enableLegacyMenu,
+}) async {
+  if (config[Windows11MenuPreferences.enabledKey] is bool ||
+      config[Windows11MenuPreferences.selectionKey] is List ||
+      config[WindowsMenuPlan.selectionKey] is List) {
+    return true;
+  }
+  if (supportsModernMenu && await enableModernMenu()) return true;
+  return enableLegacyMenu();
+}
+
+enum Win11MenuRegistrationFailure { missingPackage, policy, other }
+
+class Win11MenuRegistrationException implements Exception {
+  const Win11MenuRegistrationException(this.failure, this.details, {this.code});
+
+  factory Win11MenuRegistrationException.fromOutput(String details) {
+    if (details.contains('VERTREE_SPARSE_PACKAGE_MISSING')) {
+      return Win11MenuRegistrationException(
+        Win11MenuRegistrationFailure.missingPackage,
+        details,
+      );
+    }
+
+    final codes = RegExp(
+      r'0x[0-9a-f]{8}\b',
+      caseSensitive: false,
+    ).allMatches(details).map((match) => match[0]!.toUpperCase().substring(2));
+    const policyCodes = {'80073CFF', '800B0100', '800B0109'};
+    for (final code in codes) {
+      if (policyCodes.contains(code)) {
+        return Win11MenuRegistrationException(
+          Win11MenuRegistrationFailure.policy,
+          details,
+          code: '0x$code',
+        );
+      }
+    }
+
+    final code = codes.firstOrNull;
+    return Win11MenuRegistrationException(
+      Win11MenuRegistrationFailure.other,
+      details,
+      code: code == null ? null : '0x$code',
+    );
+  }
+
+  final Win11MenuRegistrationFailure failure;
+  final String details;
+  final String? code;
+
+  @override
+  String toString() => details;
 }

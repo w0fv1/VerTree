@@ -81,7 +81,7 @@ def verify_release(tag: str) -> dict:
     if len(assets) != len(release["assets"]):
         raise ValueError("Duplicate release asset names")
     required = {"SHA256SUMS.txt"}
-    required.update(f"vertree-windows-x64-{version}{suffix}" for suffix in ("-setup.exe", ".zip", ".msi", ".msix"))
+    required.update(f"vertree-windows-x64-{version}{suffix}" for suffix in ("-setup.exe", ".zip", ".msi"))
     required.update(f"vertree-linux-x64-{version}{suffix}" for suffix in (".deb", ".rpm", ".tar.gz"))
     required.update(f"vertree-macos-arm64-{version}{suffix}" for suffix in (".dmg", ".zip"))
     if missing := required - assets.keys():

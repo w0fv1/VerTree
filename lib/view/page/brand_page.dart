@@ -8,6 +8,7 @@ import 'package:vertree/service/app_announcement_service.dart';
 import 'package:vertree/component/themed_assets.dart';
 import 'package:vertree/adapters/ui/desktop_scope.dart';
 import 'package:vertree/platform/platform_integration.dart';
+import 'package:vertree/platform/windows_menu_model.dart';
 import 'package:vertree/view/component/app_bar.dart';
 import 'package:vertree/view/component/home_slogan.dart';
 import 'package:vertree/view/component/app_page_background.dart';
@@ -254,20 +255,29 @@ class _BrandPageState extends State<BrandPage> with WindowListener {
     final shouldForceInitialSetupDialog = widget.forceShowInitialSetupDialog;
     if (isSetupDone && !shouldForceInitialSetupDialog) return;
 
+    final locale = _desktop.appLocale;
+    Win11MenuRegistrationException? modernMenuFailure;
     await _desktop.initialSetupService.run(
       force: shouldForceInitialSetupDialog,
       requestConsent: _requestInitialSetupConsent,
-      applySetup: PlatformIntegration.applyInitialSetup,
-      notifyResult: (success) => showWindowsNotification(
-        success
-            ? _desktop.appLocale.getText(LocaleKey.brandInitDoneTitle)
-            : 'Vertree',
-        _desktop.appLocale.getText(
-          success
-              ? LocaleKey.brandInitDoneBody
-              : LocaleKey.brandSetupPartialFailedBody,
-        ),
+      applySetup: () => PlatformIntegration.applyInitialSetup(
+        onLegacyMenuFallback: (failure) => modernMenuFailure = failure,
       ),
+      notifyResult: (success) {
+        final failure = modernMenuFailure;
+        final message = [
+          if (!success) locale.getText(LocaleKey.brandSetupPartialFailedBody),
+          if (failure != null)
+            locale.getText(LocaleKey.brandSetupLegacyMenuFallback),
+          if (failure != null) locale.win11MenuRegistrationMessage(failure),
+          if (success && failure == null)
+            locale.getText(LocaleKey.brandInitDoneBody),
+        ].join('\n');
+        return showWindowsNotification(
+          success ? locale.getText(LocaleKey.brandInitDoneTitle) : 'Vertree',
+          message,
+        );
+      },
       onError: (error) => _desktop.logger.error('Initial setup failed: $error'),
     );
   }

@@ -2,135 +2,129 @@ param(
   [string]$ExternalLocation = "",
   [string]$IdentityPackagePath = "",
   [switch]$AllowUnsigned,
-  [switch]$Force
+  [switch]$Force,
+  [switch]$CheckRegistration,
+  [switch]$EnsureRegistration,
+  [switch]$CloseRunningApps
 )
 
 $ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
-function Resolve-ExistingPath([string]$Path) {
-  if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path $Path)) {
-    return ""
-  }
-  return (Resolve-Path $Path).Path
+$windows = Get-ItemProperty -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion"
+if ([int]$windows.CurrentBuildNumber -lt 22000 -or $windows.InstallationType -ne "Client") {
+  throw "VERTREE_WIN11_REQUIRED: The modern context menu requires Windows 11."
 }
 
-function Get-StagedSparseRoot {
-  if ([string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
-    Write-Error "LOCALAPPDATA is not available."
-  }
-
-  return Join-Path $env:LOCALAPPDATA "Vertree\\win11_packaging\\sparse"
-}
-
-function Update-StagedSparsePackage {
-  $sourceSparseRoot = Join-Path $PSScriptRoot "sparse"
-  if (-not (Test-Path $sourceSparseRoot)) {
-    Write-Error "Sparse package directory not found: $sourceSparseRoot"
-  }
-
-  $stagedSparseRoot = Get-StagedSparseRoot
-  if (Test-Path $stagedSparseRoot) {
-    Remove-Item $stagedSparseRoot -Recurse -Force
-  }
-
-  New-Item -ItemType Directory -Force -Path $stagedSparseRoot | Out-Null
-  Copy-Item (Join-Path $sourceSparseRoot "*") $stagedSparseRoot -Recurse -Force
-
-  $stagedManifest = Join-Path $stagedSparseRoot "AppxManifest.xml"
-  if (-not (Test-Path $stagedManifest)) {
-    Write-Error "Staged AppxManifest not found: $stagedManifest"
-  }
-
-  return $stagedManifest
-}
-
-function Resolve-IdentityPackagePath {
-  if (-not [string]::IsNullOrWhiteSpace($IdentityPackagePath)) {
-    if (-not (Test-Path $IdentityPackagePath)) {
-      Write-Error "Identity package not found: $IdentityPackagePath"
-    }
-    return (Resolve-Path $IdentityPackagePath).Path
-  }
-
-  $preferred = Join-Path $PSScriptRoot "VertreeSparse.msix"
-  if (Test-Path $preferred) {
-    return (Resolve-Path $preferred).Path
-  }
-
-  $packages = Get-ChildItem -Path $PSScriptRoot -Filter "*.msix" -File -ErrorAction SilentlyContinue |
-    Sort-Object LastWriteTime -Descending
-  if ($packages) {
-    return $packages[0].FullName
-  }
-
-  return ""
-}
-
-function Get-PackageExternalLocation($Package) {
-  if ($null -eq $Package) {
-    return ""
-  }
-
-  foreach ($name in @("ExternalLocation", "InstallLocation")) {
-    $property = $Package.PSObject.Properties[$name]
-    if ($property -and -not [string]::IsNullOrWhiteSpace([string]$property.Value)) {
-      return [string]$property.Value
-    }
-  }
-
-  return ""
-}
+. (Join-Path $PSScriptRoot "sparse_package_registration.ps1")
 
 if ([string]::IsNullOrWhiteSpace($ExternalLocation)) {
-  $ExternalLocation = (Resolve-Path (Join-Path $PSScriptRoot "..\\..\\build\\windows\\x64\\runner\\Debug")).Path
+  $ExternalLocation = Join-Path $PSScriptRoot "..\..\build\windows\x64\runner\Debug"
+}
+$ExternalLocation = (Resolve-Path -LiteralPath $ExternalLocation).ProviderPath.TrimEnd('\')
+
+$registered = Get-RegisteredSparsePackage
+$currentLocation = $registered.Location
+
+if ($CheckRegistration) {
+  if ($currentLocation -eq $ExternalLocation) {
+    exit 0
+  }
+  exit 1
 }
 
-if (-not (Test-Path $ExternalLocation)) {
-  Write-Error "ExternalLocation not found: $ExternalLocation"
+$explicitPackagePath = -not [string]::IsNullOrWhiteSpace($IdentityPackagePath)
+if (-not $explicitPackagePath) {
+  $IdentityPackagePath = Join-Path $ExternalLocation "win11_packaging\VertreeSparse.msix"
 }
-$ExternalLocation = (Resolve-Path $ExternalLocation).Path
 
-$packageName = "w0fv1.vertree"
-$existing = Get-AppxPackage -Name $packageName -ErrorAction SilentlyContinue
-if ($existing) {
-  $currentLocation = Get-PackageExternalLocation $existing
-  $resolvedCurrent = Resolve-ExistingPath $currentLocation
-  $resolvedTarget = Resolve-ExistingPath $ExternalLocation
-  if ($Force -or ($resolvedCurrent -ne $resolvedTarget)) {
-    Write-Host "Remove existing sparse package: $($existing.PackageFullName)"
-    Remove-AppxPackage -Package $existing.PackageFullName -ErrorAction Stop
+$manifestPath = Join-Path $PSScriptRoot "sparse\AppxManifest.xml"
+$useLooseManifest = -not (Test-Path -LiteralPath $IdentityPackagePath -PathType Leaf)
+if ($explicitPackagePath -and $useLooseManifest) {
+  throw "VERTREE_SPARSE_PACKAGE_MISSING: Win11 context menu package not found at $IdentityPackagePath."
+}
+
+$existing = $registered.Package
+if ($currentLocation -eq $ExternalLocation) {
+  if ($useLooseManifest -and (-not $Force -or -not $existing.IsDevelopmentMode)) {
+    return
+  }
+  if ($EnsureRegistration -and -not $existing.IsDevelopmentMode) {
+    return
   }
 }
 
-$allowUnsignedRequested = $AllowUnsigned -or $env:VERTREE_ALLOW_UNSIGNED_MSIX -eq "1"
-if ($allowUnsignedRequested) {
-  # The bundled development package is intentionally unsigned. Windows still
-  # rejects an unsigned MSIX with -ExternalLocation (0x80073D2C), even when
-  # -AllowUnsigned is supplied, so register the loose manifest instead.
-  $manifest = Update-StagedSparsePackage
-  Write-Host "Register loose sparse manifest with ExternalLocation: $ExternalLocation"
-  Write-Host "Manifest staging path: $manifest"
-  Add-AppxPackage -Register $manifest -ExternalLocation $ExternalLocation -ForceUpdateFromAnyVersion -ForceApplicationShutdown
-  exit 0
+if ($useLooseManifest) {
+  if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
+    throw "VERTREE_SPARSE_PACKAGE_MISSING: Win11 context menu package files are missing."
+  }
+  if ($null -ne $existing -and -not $existing.IsDevelopmentMode) {
+    throw "A signed Vertree identity is registered for $currentLocation. Use the signed package to move it."
+  }
 }
 
-$identityPackage = Resolve-IdentityPackagePath
-if (-not [string]::IsNullOrWhiteSpace($identityPackage)) {
-  Write-Host "Register sparse identity package with ExternalLocation: $ExternalLocation"
-  Write-Host "Identity package: $identityPackage"
-  $args = @(
-    "-Path", $identityPackage,
-    "-ExternalLocation", $ExternalLocation,
-    "-ForceUpdateFromAnyVersion",
-    "-ForceApplicationShutdown"
-  )
-  Add-AppxPackage @args
-  exit 0
+$packagePath = if ($useLooseManifest) { $manifestPath } else { $IdentityPackagePath }
+$packagePath = (Resolve-Path -LiteralPath $packagePath).ProviderPath
+$deploymentOptions = @{ ForceUpdateFromAnyVersion = $true }
+if ($useLooseManifest) {
+  $deploymentOptions.Register = $true
+}
+if ($CloseRunningApps) {
+  $deploymentOptions.ForceApplicationShutdown = $true
 }
 
-$manifest = Update-StagedSparsePackage
+function Test-DesiredBinding($Registration) {
+  return $Registration.Location -eq $ExternalLocation -and
+    $Registration.Package.IsDevelopmentMode -eq $useLooseManifest
+}
 
-Write-Host "Register loose sparse manifest with ExternalLocation: $ExternalLocation"
-Write-Host "Manifest staging path: $manifest"
-Write-Warning "No signed sparse MSIX was found. Loose manifest registration is intended for local development and may fail on clean end-user machines."
-Add-AppxPackage -Register $manifest -ExternalLocation $ExternalLocation -ForceUpdateFromAnyVersion -ForceApplicationShutdown
+$didDeploy = $false
+try {
+  Add-AppxPackage -Path $packagePath -ExternalLocation $ExternalLocation @deploymentOptions
+  $didDeploy = $true
+} catch {
+  if (-not $currentLocation -or $_.Exception.Message -notmatch '\b0x80073CFB\b') {
+    throw
+  }
+  if ((Test-DesiredBinding $registered) -and -not $Force) {
+    return
+  }
+}
+
+$bindingError = "VERTREE_SPARSE_LOCATION_MISMATCH: Windows did not register the package at $ExternalLocation."
+if ($didDeploy) {
+  $deployed = Get-RegisteredSparsePackage
+  if (Test-DesiredBinding $deployed) {
+    return
+  }
+  if (-not $currentLocation -or $deployed.Package.PackageFullName -ne $existing.PackageFullName) {
+    throw $bindingError
+  }
+}
+
+$previousPackagePath = if ($existing.IsDevelopmentMode) {
+  Join-Path $existing.InstallLocation "AppxManifest.xml"
+} else {
+  Join-Path $currentLocation "win11_packaging\VertreeSparse.msix"
+}
+Remove-AppxPackage -Package $existing.PackageFullName
+try {
+  Add-AppxPackage -Path $packagePath -ExternalLocation $ExternalLocation @deploymentOptions
+  if (-not (Test-DesiredBinding (Get-RegisteredSparsePackage))) {
+    throw $bindingError
+  }
+} catch {
+  if (Test-Path -LiteralPath $previousPackagePath -PathType Leaf) {
+    try {
+      $deploymentOptions.Remove("Register")
+      if ($existing.IsDevelopmentMode) {
+        $deploymentOptions.Register = $true
+      }
+      Add-AppxPackage -Path $previousPackagePath -ExternalLocation $currentLocation @deploymentOptions
+    } catch {
+      Write-Warning "Could not restore the previous Vertree package registration: $($_.Exception.Message)"
+    }
+  }
+  throw
+}

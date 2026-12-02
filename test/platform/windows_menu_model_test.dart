@@ -27,6 +27,112 @@ class FakeRegistry {
 }
 
 void main() {
+  group('Windows 11 menu registration errors', () {
+    test('recognizes missing menu registration files', () {
+      final error = Win11MenuRegistrationException.fromOutput(
+        'VERTREE_SPARSE_PACKAGE_MISSING: Win11 context menu package files are missing.',
+      );
+      expect(error.failure, Win11MenuRegistrationFailure.missingPackage);
+      expect(error.code, isNull);
+    });
+
+    test('reports the policy HRESULT even when wrapped by another error', () {
+      const diagnostics =
+          'Deployment failed with 0x80073cf9. Policy: 0x80073cff';
+      final error = Win11MenuRegistrationException.fromOutput(diagnostics);
+      expect(error.failure, Win11MenuRegistrationFailure.policy);
+      expect(error.code, '0x80073CFF');
+      expect(error.details, diagnostics);
+    });
+
+    test('keeps other Windows deployment error codes', () {
+      final error = Win11MenuRegistrationException.fromOutput(
+        'Deployment failed with HRESULT: 0x80073CF3.',
+      );
+      expect(error.failure, Win11MenuRegistrationFailure.other);
+      expect(error.code, '0x80073CF3');
+    });
+  });
+
+  group('initial menu setup', () {
+    test('Windows 11 prefers the modern menu', () async {
+      final calls = <String>[];
+      expect(
+        await applyInitialWindowsMenu(
+          supportsModernMenu: true,
+          config: {},
+          enableModernMenu: () async {
+            calls.add('modern');
+            return true;
+          },
+          enableLegacyMenu: () {
+            calls.add('legacy');
+            return true;
+          },
+        ),
+        isTrue,
+      );
+      expect(calls, ['modern']);
+    });
+
+    for (final legacySuccess in [true, false]) {
+      test(
+        'modern failure falls back with legacy result $legacySuccess',
+        () async {
+          final calls = <String>[];
+          expect(
+            await applyInitialWindowsMenu(
+              supportsModernMenu: true,
+              config: {},
+              enableModernMenu: () async {
+                calls.add('modern');
+                return false;
+              },
+              enableLegacyMenu: () {
+                calls.add('legacy');
+                return legacySuccess;
+              },
+            ),
+            legacySuccess,
+          );
+          expect(calls, ['modern', 'legacy']);
+        },
+      );
+    }
+
+    test('older Windows uses the legacy menu', () async {
+      expect(
+        await applyInitialWindowsMenu(
+          supportsModernMenu: false,
+          config: {},
+          enableModernMenu: () async => fail('Unexpected modern menu setup'),
+          enableLegacyMenu: () => true,
+        ),
+        isTrue,
+      );
+    });
+
+    test('setup preserves explicitly saved menu choices', () async {
+      for (final config in <Map<String, dynamic>>[
+        {Windows11MenuPreferences.enabledKey: false},
+        {
+          Windows11MenuPreferences.selectionKey: ['backup'],
+        },
+        {WindowsMenuPlan.selectionKey: <String>[]},
+      ]) {
+        expect(
+          await applyInitialWindowsMenu(
+            supportsModernMenu: true,
+            config: config,
+            enableModernMenu: () async => fail('Unexpected modern menu setup'),
+            enableLegacyMenu: () => fail('Unexpected legacy menu setup'),
+          ),
+          isTrue,
+        );
+      }
+    });
+  });
+
   test('collapsed layout removes obsolete quick backup entries', () {
     final registry = FakeRegistry();
     final oldKey =

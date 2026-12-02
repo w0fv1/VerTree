@@ -3,7 +3,9 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:launch_at_startup/launch_at_startup.dart';
 import 'package:vertree/platform/linux_gnome_integration.dart';
+import 'package:vertree/platform/windows_menu_model.dart';
 import 'package:vertree/platform/windows_registry_bridge.dart';
+import 'package:vertree/utils/windows_version.dart';
 
 class PlatformIntegration {
   static const MethodChannel _autoStartChannel = MethodChannel(
@@ -18,7 +20,7 @@ class PlatformIntegration {
   static bool? _linuxGnomeTrayAvailable;
 
   static bool get supportsContextMenus => isWindows || isLinuxGnome;
-  static bool get supportsWin11Menu => isWindows;
+  static bool get supportsWin11Menu => WindowsVersion.supportsModernContextMenu;
   static bool get supportsAutoStart => isWindows || isMacOS || isLinux;
   static bool get defaultLaunchToTray => !isLinux;
   static bool get supportsTrayOnlyBackgroundMode =>
@@ -269,9 +271,13 @@ class PlatformIntegration {
     } catch (_) {}
   }
 
-  static Future<bool> applyInitialSetup() async {
+  static Future<bool> applyInitialSetup({
+    required void Function(Win11MenuRegistrationException) onLegacyMenuFallback,
+  }) async {
     if (isWindows) {
-      return WindowsRegistryBridge.applyInitialSetup();
+      return WindowsRegistryBridge.applyInitialSetup(
+        onLegacyMenuFallback: onLegacyMenuFallback,
+      );
     }
     var success = true;
 
@@ -294,15 +300,8 @@ class PlatformIntegration {
     return false;
   }
 
-  static Future<bool> isWin11PackagedOrRegistered() async {
-    if (!isWindows) return false;
-    return WindowsRegistryBridge.isWin11PackagedOrRegistered();
-  }
-
-  static Future<bool> addWin11ContextMenuHandler() async {
-    if (!isWindows) return false;
-    return WindowsRegistryBridge.addWin11ContextMenuHandler();
-  }
+  static Future<void> addWin11ContextMenuHandler() =>
+      WindowsRegistryBridge.addWin11ContextMenuHandler();
 
   static Future<bool> removeWin11ContextMenuHandler() async {
     if (!isWindows) return false;

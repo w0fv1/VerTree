@@ -68,9 +68,6 @@ class _SettingPageState extends State<SettingPage> {
   bool get _shouldShowGnomeTraySupportCard =>
       PlatformIntegration.isLinuxGnome &&
       (_gnomeTraySupportInfo?.isAvailable == false);
-  bool get _shouldShowWindowsWin11IdentityCard => false;
-  bool get _shouldShowEnvironmentInfoSection =>
-      _shouldShowGnomeTraySupportCard || _shouldShowWindowsWin11IdentityCard;
   String get _launchBehaviorTitle => PlatformIntegration.isLinuxGnome
       ? _desktop.appLocale.getText(LocaleKey.settingLaunchMinimized)
       : _desktop.appLocale.getText(LocaleKey.settingLaunchToTray);
@@ -80,19 +77,6 @@ class _SettingPageState extends State<SettingPage> {
           LocaleKey.settingLinuxContextMenuToggleInstallHint,
         )
       : _desktop.appLocale.getText(LocaleKey.settingLinuxContextMenuToggle);
-  GnomeSupportInfo get _windowsWin11IdentityInfo => GnomeSupportInfo(
-    status: GnomeSupportStatus.missingDependency,
-    message: _desktop.appLocale.getText(LocaleKey.settingWin11IdentityRequired),
-    installCommand: r'powershell -ExecutionPolicy Bypass -File windows\packaging\install_sparse_package.ps1 -Force',
-    installCommandLabel: _desktop.appLocale.getText(
-      LocaleKey.settingCopyRegisterCommand,
-    ),
-    restartCommand: r'powershell -ExecutionPolicy Bypass -File windows\packaging\refresh_win11_menu.ps1',
-    restartCommandLabel: _desktop.appLocale.getText(
-      LocaleKey.settingCopyRefreshCommand,
-    ),
-  );
-
   Future<void> _showLinuxMenuToggleResult(bool success) async {
     if (!PlatformIntegration.isLinux) return;
     showToast(
@@ -174,10 +158,12 @@ class _SettingPageState extends State<SettingPage> {
 
   Future<void> _loadPlatformState() async {
     await PlatformIntegration.refreshLinuxCapabilityCache();
-    if (PlatformIntegration.isWindows) {
+    if (PlatformIntegration.supportsWin11Menu) {
       _win11Choices = Windows11MenuPreferences.fromConfig(
         _desktop.configer.toJson(),
       );
+    }
+    if (PlatformIntegration.isWindows) {
       fileUsageMenu = await WindowsRegistryBridge.isActionEnabled(
         WindowsMenuAction.fileUsage,
       );
@@ -217,14 +203,14 @@ class _SettingPageState extends State<SettingPage> {
           fileUsageMenu ||
           fastDeleteMenu ||
           conversionMenu;
-      if (PlatformIntegration.isWindows) {
-        final configuredWin11MenuEnabled = _desktop.configer.get(
-          "win11MenuEnabled",
+      if (PlatformIntegration.supportsWin11Menu) {
+        final configuredWin11MenuEnabled = _desktop.configer.get<bool>(
+          Windows11MenuPreferences.enabledKey,
           true,
         );
-        final registeredWin11Menu =
+        win11MenuEnabled =
+            configuredWin11MenuEnabled &&
             await PlatformIntegration.checkWin11ContextMenuHandler();
-        win11MenuEnabled = configuredWin11MenuEnabled && registeredWin11Menu;
       }
     }
     if (PlatformIntegration.supportsAutoStart) {
@@ -313,12 +299,11 @@ class _SettingPageState extends State<SettingPage> {
     setState(() => isLoading = true);
     _desktop.logger.info('Win11 menu toggle start: target=$value');
     try {
-      final success = value
-          ? await PlatformIntegration.addWin11ContextMenuHandler()
-          : await PlatformIntegration.removeWin11ContextMenuHandler();
-      if (!success) {
+      if (value) {
+        await PlatformIntegration.addWin11ContextMenuHandler();
+      } else if (!await PlatformIntegration.removeWin11ContextMenuHandler()) {
         showToast(
-          _desktop.appLocale.getText(LocaleKey.settingWin11MenuNeedsIdentity),
+          _desktop.appLocale.getText(LocaleKey.settingMenuUpdateFailed),
         );
         return;
       }
@@ -326,11 +311,12 @@ class _SettingPageState extends State<SettingPage> {
       await _desktop.configer.flush();
       await WindowsRegistryBridge.notifyMenuPreferencesChanged();
       _desktop.logger.info('Win11 menu display updated: enabled=$value');
+    } on Win11MenuRegistrationException catch (error) {
+      _desktop.logger.error('Win11 menu registration failed: ${error.details}');
+      showToast(_desktop.appLocale.win11MenuRegistrationMessage(error));
     } catch (e) {
       _desktop.logger.error('Win11 menu toggle failed: $e');
-      showToast(
-        _desktop.appLocale.getText(LocaleKey.settingWin11MenuNeedsIdentity),
-      );
+      showToast(_desktop.appLocale.getText(LocaleKey.settingMenuUpdateFailed));
     } finally {
       await Future.delayed(const Duration(milliseconds: 200));
       await _refreshLegacyMenuState();
@@ -977,30 +963,6 @@ class _SettingPageState extends State<SettingPage> {
           command: restartCommand,
         ),
     ];
-    final windowsWin11IdentityCommands = <Widget>[
-      if (_windowsWin11IdentityInfo.installCommand case final installCommand?)
-        _buildCommandButton(
-          icon: Icons.content_copy_rounded,
-          label:
-              (_windowsWin11IdentityInfo.installCommandLabel?.isNotEmpty ??
-                  false)
-              ? _windowsWin11IdentityInfo.installCommandLabel!
-              : _desktop.appLocale.getText(
-                  LocaleKey.settingCopyRegisterCommand,
-                ),
-          command: installCommand,
-        ),
-      if (_windowsWin11IdentityInfo.restartCommand case final restartCommand?)
-        _buildCommandButton(
-          icon: Icons.restart_alt_rounded,
-          label:
-              (_windowsWin11IdentityInfo.restartCommandLabel?.isNotEmpty ??
-                  false)
-              ? _windowsWin11IdentityInfo.restartCommandLabel!
-              : _desktop.appLocale.getText(LocaleKey.settingCopyRefreshCommand),
-          command: restartCommand,
-        ),
-    ];
     return LoadingWidget(
       isLoading: isLoading,
       child: Scaffold(
@@ -1025,7 +987,7 @@ class _SettingPageState extends State<SettingPage> {
                   child: ListView(
                     controller: _settingsScrollController,
                     children: [
-                      if (_shouldShowEnvironmentInfoSection) ...[
+                      if (_shouldShowGnomeTraySupportCard) ...[
                         _buildSection(
                           icon: Icons.info_outline_rounded,
                           title: _desktop.appLocale.getText(
@@ -1042,24 +1004,14 @@ class _SettingPageState extends State<SettingPage> {
                                 ),
                               ),
                             ),
-                            if (_shouldShowGnomeTraySupportCard)
-                              _buildGnomeSupportCard(
-                                icon: Icons.notifications_active_outlined,
-                                title: _desktop.appLocale.getText(
-                                  LocaleKey.settingTraySupportTitle,
-                                ),
-                                info: _gnomeTraySupportInfo,
-                                commands: gnomeTrayCommands,
+                            _buildGnomeSupportCard(
+                              icon: Icons.notifications_active_outlined,
+                              title: _desktop.appLocale.getText(
+                                LocaleKey.settingTraySupportTitle,
                               ),
-                            if (_shouldShowWindowsWin11IdentityCard)
-                              _buildGnomeSupportCard(
-                                icon: Icons.apps_outlined,
-                                title: _desktop.appLocale.getText(
-                                  LocaleKey.settingWin11MenuEnvironmentTitle,
-                                ),
-                                info: _windowsWin11IdentityInfo,
-                                commands: windowsWin11IdentityCommands,
-                              ),
+                              info: _gnomeTraySupportInfo,
+                              commands: gnomeTrayCommands,
+                            ),
                           ],
                         ),
                         const SizedBox(height: 16),
@@ -1157,7 +1109,7 @@ class _SettingPageState extends State<SettingPage> {
                                     ? _toggleLaunchToTray
                                     : null,
                               ),
-                            if (PlatformIntegration.isWindows)
+                            if (PlatformIntegration.supportsWin11Menu)
                               _buildSubsectionCard(
                                 icon: Icons.apps_rounded,
                                 title: _desktop.appLocale.lang == Lang.en

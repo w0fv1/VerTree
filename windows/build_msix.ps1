@@ -1,10 +1,25 @@
 param(
     [ValidateSet("Debug","Profile","Release")]
     [string]$BuildMode = "Release",
-    [string]$MakeAppx = ""
+    [switch]$OfficialRelease,
+    [string]$MakeAppx = "",
+    [string]$SignTool = "",
+    [string]$MsixCertificatePath = $env:VERTREE_MSIX_CERTIFICATE_PATH,
+    [string]$MsixCertificatePassword = $env:VERTREE_MSIX_CERTIFICATE_PASSWORD
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "Sign-MsixPackage.ps1")
+
+if ($OfficialRelease -and $BuildMode -ne "Release") {
+    throw "Official Windows packages must use -BuildMode Release."
+}
+if (-not [string]::IsNullOrWhiteSpace($MsixCertificatePath)) {
+    $MsixCertificatePath = (Get-Item -LiteralPath $MsixCertificatePath).FullName
+    $signToolExe = Resolve-MsixSignTool -preferred $SignTool
+} elseif ($OfficialRelease) {
+    throw "An MSIX signing certificate is required for the official MSIX. Set VERTREE_MSIX_CERTIFICATE_PATH."
+}
 
 function Get-PubspecVersion([string]$projectRoot) {
     $pubspec = Join-Path $projectRoot "pubspec.yaml"
@@ -105,6 +120,9 @@ $runnerOutputDir = (Resolve-Path (Join-Path $scriptDir "..\\build\\windows\\x64\
 $packagingSourceDir = Join-Path $scriptDir "packaging"
 & (Join-Path $scriptDir 'build_icon_resources.ps1')
 $msixBaseName = "vertree-windows-x64-$pubspecVersion"
+if (-not $OfficialRelease) {
+    $msixBaseName += "-dev"
+}
 $msixStageRoot = Join-Path $scriptDir "..\\build\\windows\\msix"
 $msixStageDir = Join-Path $msixStageRoot "package"
 $msixManifest = Join-Path $msixStageDir "AppxManifest.xml"
@@ -129,26 +147,32 @@ if (Test-Path $msixPath) {
 }
 
 New-Item -ItemType Directory -Force -Path $msixStageDir | Out-Null
-Copy-Item (Join-Path $runnerOutputDir "*") $msixStageDir -Recurse -Force
+Copy-Item (Join-Path $runnerOutputDir "*") $msixStageDir -Exclude "win11_packaging" -Recurse -Force
 Copy-Item (Join-Path $packagingSourceDir "sparse\\*") $msixStageDir -Recurse -Force
 
 if (-not (Test-Path $msixManifest)) {
     throw "MSIX manifest not found: $msixManifest"
 }
 
-$manifestContent = Get-Content $msixManifest -Raw
-$manifestContent = $manifestContent.Replace('Version="1.0.0.0"', "Version=`"$msixPackageVersion`"")
-[System.IO.File]::WriteAllText(
-    $msixManifest,
-    $manifestContent,
-    [System.Text.UTF8Encoding]::new($false)
-)
+$manifest = [System.Xml.XmlDocument]::new()
+$manifest.Load($msixManifest)
+$manifest.Package.Identity.Version = $msixPackageVersion
+foreach ($node in $manifest.SelectNodes(
+    "//*[local-name()='AllowExternalContent' or (local-name()='Capability' and @Name='allowExternalContent')]"
+)) {
+    [void]$node.ParentNode.RemoveChild($node)
+}
+$manifest.Save($msixManifest)
 
 Write-Host "Using MakeAppx: $makeAppxExe"
 Write-Host "Generating MSIX: $msixPath"
 & $makeAppxExe pack /o /d $msixStageDir /p $msixPath
 if ($LASTEXITCODE -ne 0 -or (-not (Test-Path $msixPath))) {
     throw "MSIX packaging failed."
+}
+if ($signToolExe) {
+    Protect-MsixPackage -PackagePath $msixPath -SignTool $signToolExe `
+        -CertificatePath $MsixCertificatePath -CertificatePassword $MsixCertificatePassword -VerifyTrust:$OfficialRelease
 }
 
 Write-Host "MSIX package created: $msixPath"

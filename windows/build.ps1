@@ -1,6 +1,7 @@
 param(
     [ValidateSet("Debug","Profile","Release")]
     [string]$BuildMode = "Release",
+    [switch]$OfficialRelease,
     [switch]$Sparse,
     [switch]$SparseRefresh,
     [string]$Flutter = "",
@@ -13,6 +14,7 @@ param(
     [string]$Target = "lib/main.dart"
 )
 
+. (Join-Path $PSScriptRoot "Sign-MsixPackage.ps1")
 
 $innoSetupCompiler = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
 $flutterDefault = "C:\flutter\bin\flutter.bat"
@@ -159,31 +161,6 @@ function Resolve-MakeAppx([string]$preferred) {
     return ""
 }
 
-function Resolve-SignTool([string]$preferred) {
-    if (-not [string]::IsNullOrWhiteSpace($preferred) -and (Test-Path $preferred)) {
-        return $preferred
-    }
-
-    $cmd = Get-Command signtool.exe -ErrorAction SilentlyContinue
-    if ($cmd) {
-        return $cmd.Source
-    }
-
-    $kitsRoot = "C:\Program Files (x86)\Windows Kits\10\bin"
-    if (-not (Test-Path $kitsRoot)) {
-        return ""
-    }
-
-    $candidates = Get-ChildItem -Path $kitsRoot -Filter signtool.exe -Recurse -ErrorAction SilentlyContinue |
-        Where-Object { $_.FullName -match '\\x64\\signtool\.exe$' } |
-        Sort-Object FullName -Descending
-    if ($candidates) {
-        return $candidates[0].FullName
-    }
-
-    return ""
-}
-
 function Escape-XmlAttribute([string]$value) {
     if ($null -eq $value) {
         return ""
@@ -196,31 +173,22 @@ function New-SparseIdentityPackage(
     [string]$outputDir,
     [string]$packageVersion,
     [string]$makeAppxPreferred,
-    [string]$signToolPreferred,
+    [string]$signToolExe,
     [string]$certificatePath,
-    [string]$certificatePassword
+    [string]$certificatePassword,
+    [switch]$verifyTrust
 ) {
     if ([string]::IsNullOrWhiteSpace($certificatePath)) {
-        $certificatePath = $env:VERTREE_MSIX_CERTIFICATE_PATH
-    }
-    if ([string]::IsNullOrWhiteSpace($certificatePassword)) {
-        $certificatePassword = $env:VERTREE_MSIX_CERTIFICATE_PASSWORD
-    }
-    $allowUnsignedSparse = ($env:VERTREE_ENABLE_UNSIGNED_MSIX -eq '1')
-    if ([string]::IsNullOrWhiteSpace($certificatePath) -and -not $allowUnsignedSparse) {
-        Write-Host "跳过 Win11 sparse MSIX；如需终端设备可注册的新菜单包，请提供 MSIX 签名证书。"
-        return ""
+        return
     }
 
     if (-not (Test-Path $sourceSparseDir)) {
-        Write-Warning "未找到 sparse manifest 目录，跳过 Win11 sparse MSIX: $sourceSparseDir"
-        return ""
+        throw "Sparse MSIX manifest directory not found: $sourceSparseDir"
     }
 
     $makeAppxExe = Resolve-MakeAppx -preferred $makeAppxPreferred
     if ([string]::IsNullOrWhiteSpace($makeAppxExe)) {
-        Write-Warning "未找到 MakeAppx.exe，跳过 Win11 sparse MSIX。"
-        return ""
+        throw "MakeAppx.exe not found. Install the Windows SDK or provide -MakeAppx."
     }
 
     $stageRoot = Join-Path $scriptDir "..\\build\\windows\\sparse_identity"
@@ -235,12 +203,11 @@ function New-SparseIdentityPackage(
         Remove-Item $packagePath -Force
     }
 
-    New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
-    Copy-Item (Join-Path $sourceSparseDir "*") $stageDir -Recurse -Force
+    New-Item -ItemType Directory -Force -Path $stageDir -ErrorAction Stop | Out-Null
+    Copy-Item (Join-Path $sourceSparseDir "*") $stageDir -Recurse -Force -ErrorAction Stop
 
     if (-not (Test-Path $manifestPath)) {
-        Write-Warning "未找到 sparse AppxManifest.xml，跳过 Win11 sparse MSIX。"
-        return ""
+        throw "Sparse AppxManifest.xml not found: $manifestPath"
     }
 
     $manifestContent = Get-Content $manifestPath -Raw
@@ -253,42 +220,29 @@ function New-SparseIdentityPackage(
 
     & $makeAppxExe pack /o /nv /d $stageDir /p $packagePath | Out-Null
     if ($LASTEXITCODE -ne 0 -or (-not (Test-Path $packagePath))) {
-        Write-Warning "Win11 sparse MSIX 打包失败，已跳过。"
-        $global:LASTEXITCODE = 0
-        return ""
+        throw "Sparse MSIX packaging failed: $packagePath"
     }
 
-    if (-not [string]::IsNullOrWhiteSpace($certificatePath)) {
-        if (-not (Test-Path $certificatePath)) {
-            Write-Warning "MSIX 证书不存在，保留未签名 sparse MSIX: $certificatePath"
-            return $packagePath
-        }
-
-        $signToolExe = Resolve-SignTool -preferred $signToolPreferred
-        if ([string]::IsNullOrWhiteSpace($signToolExe)) {
-            Write-Warning "未找到 SignTool.exe，保留未签名 sparse MSIX。"
-            return $packagePath
-        }
-
-        $signArgs = @("sign", "/fd", "SHA256", "/f", $certificatePath)
-        if (-not [string]::IsNullOrWhiteSpace($certificatePassword)) {
-            $signArgs += @("/p", $certificatePassword)
-        }
-        $signArgs += $packagePath
-        & $signToolExe @signArgs | Out-Null
-        if ($LASTEXITCODE -eq 0) {
-            Write-Host "Win11 sparse MSIX 已签名：" $packagePath
-        } else {
-            Write-Warning "Win11 sparse MSIX 签名失败，保留未签名包。"
-            $global:LASTEXITCODE = 0
-        }
-    } else {
-        Write-Warning "Win11 sparse MSIX 未签名；终端设备通常需要受信任签名后才能注册。"
-    }
-
-    return $packagePath
+    Protect-MsixPackage -PackagePath $packagePath -SignTool $signToolExe `
+        -CertificatePath $certificatePath -CertificatePassword $certificatePassword -VerifyTrust:$verifyTrust
+    Write-Host "Signed sparse MSIX: $packagePath"
 }
 
+if ($OfficialRelease -and $BuildMode -ne "Release") {
+    throw "Official Windows packages must use -BuildMode Release."
+}
+if ([string]::IsNullOrWhiteSpace($MsixCertificatePath)) {
+    $MsixCertificatePath = $env:VERTREE_MSIX_CERTIFICATE_PATH
+}
+if ([string]::IsNullOrEmpty($MsixCertificatePassword)) {
+    $MsixCertificatePassword = $env:VERTREE_MSIX_CERTIFICATE_PASSWORD
+}
+if ($MsixCertificatePath) {
+    $MsixCertificatePath = (Get-Item -LiteralPath $MsixCertificatePath -ErrorAction Stop).FullName
+    $signToolExe = Resolve-MsixSignTool -preferred $SignTool
+} elseif ($OfficialRelease) {
+    Write-Warning "No MSIX signing certificate configured. Windows EXE, ZIP, and MSI will be built without a signed Win11 menu package."
+}
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $currentDir = Get-Location
@@ -315,11 +269,14 @@ $pubspecVersion = Get-PubspecVersion -projectRoot $projectRoot
 $versionInfoVersion = Get-VersionInfoVersion -pubspecVersion $pubspecVersion
 $msiProductVersion = Get-MsiProductVersion -pubspecVersion $pubspecVersion
 $msixPackageVersion = Get-MsixPackageVersion -pubspecVersion $pubspecVersion
-$setupBaseName = "vertree-windows-x64-$pubspecVersion-setup"
-$zipBaseName = "vertree-windows-x64-$pubspecVersion"
-$msiBaseName = "vertree-windows-x64-$pubspecVersion"
-$msixBaseName = "vertree-windows-x64-$pubspecVersion"
-$symbolsBaseName = "vertree-windows-x64-$pubspecVersion-symbols"
+$artifactBaseName = "vertree-windows-x64-$pubspecVersion"
+if (-not $OfficialRelease) {
+    $artifactBaseName += "-dev"
+}
+$setupBaseName = "$artifactBaseName-setup"
+$zipBaseName = $artifactBaseName
+$msiBaseName = $artifactBaseName
+$symbolsBaseName = "$artifactBaseName-symbols"
 $win11DevBaseName = "vertree-windows-x64-$pubspecVersion-win11-dev"
 Write-Host "pubspec.yaml version=$pubspecVersion"
 Write-Host "VersionInfoVersion=$versionInfoVersion"
@@ -328,7 +285,6 @@ Write-Host "MsixPackageVersion=$msixPackageVersion"
 Write-Host "Windows setup artifact=$setupBaseName.exe"
 Write-Host "Windows zip artifact=$zipBaseName.zip"
 Write-Host "Windows MSI artifact=$msiBaseName.msi"
-Write-Host "Windows MSIX artifact=$msixBaseName.msix"
 Write-Host "Windows symbols artifact=$symbolsBaseName.zip"
 Write-Host "Windows Win11 dev artifact=$win11DevBaseName.zip"
 
@@ -395,32 +351,27 @@ if (Test-Path $contextMenuDll) {
 
 
 
-$packagingSourceDir = Join-Path $scriptDir "packaging"
-$packagingTargetDir = Join-Path $scriptDir "..\\build\\windows\\x64\\runner\\$BuildMode\\win11_packaging"
-if (Test-Path $packagingSourceDir) {
-    try {
-        if (Test-Path $packagingTargetDir) {
-            Remove-Item $packagingTargetDir -Recurse -Force
-        }
-        New-Item -ItemType Directory -Force -Path $packagingTargetDir | Out-Null
-        Copy-Item (Join-Path $packagingSourceDir "*") $packagingTargetDir -Recurse -Force
-        Write-Host "已复制 Win11 sparse package 资源到 Runner 目录"
-    } catch {
-        Write-Warning "复制 Win11 sparse package 资源失败：$($_.Exception.Message)"
-    }
+if ($OfficialRelease -and -not (Test-Path -LiteralPath $runnerDll -PathType Leaf)) {
+    throw "The Win11 context menu DLL is missing: $runnerDll"
 }
 
-$sparseIdentityPackage = New-SparseIdentityPackage `
+$packagingSourceDir = Join-Path $scriptDir "packaging"
+$packagingTargetDir = Join-Path $scriptDir "..\\build\\windows\\x64\\runner\\$BuildMode\\win11_packaging"
+if (Test-Path $packagingTargetDir) {
+    Remove-Item $packagingTargetDir -Recurse -Force -ErrorAction Stop
+}
+New-Item -ItemType Directory -Force -Path $packagingTargetDir -ErrorAction Stop | Out-Null
+Copy-Item (Join-Path $packagingSourceDir "*") $packagingTargetDir -Exclude "VertreeSparse.msix" -Recurse -Force -ErrorAction Stop
+
+New-SparseIdentityPackage `
     -sourceSparseDir (Join-Path $packagingSourceDir "sparse") `
     -outputDir $packagingTargetDir `
     -packageVersion $msixPackageVersion `
     -makeAppxPreferred $MakeAppx `
-    -signToolPreferred $SignTool `
+    -signToolExe $signToolExe `
     -certificatePath $MsixCertificatePath `
-    -certificatePassword $MsixCertificatePassword
-if (-not [string]::IsNullOrWhiteSpace($sparseIdentityPackage)) {
-    Write-Host "Win11 sparse identity package 已复制到 Runner 目录：" $sparseIdentityPackage
-}
+    -certificatePassword $MsixCertificatePassword `
+    -verifyTrust:$OfficialRelease
 
 function New-PortableArchive([string]$sourceDir, [string]$archivePath, [string]$folderName) {
     $stageRoot = Join-Path $scriptDir "..\\build\\windows\\portable"
@@ -505,11 +456,14 @@ $symbolsZip = Join-Path $scriptDir "$symbolsBaseName.zip"
 New-SymbolArchive -archivePath $symbolsZip -folderName $symbolsBaseName
 
 $win11DevZip = Join-Path $scriptDir "$win11DevBaseName.zip"
-New-Win11DevArchive -sourceDir $packagingTargetDir -archivePath $win11DevZip -folderName $win11DevBaseName
+New-Win11DevArchive -sourceDir $packagingSourceDir -archivePath $win11DevZip -folderName $win11DevBaseName
 
 if (-not (Test-Path $innoSetupCompiler)) {
     $isccCmd = Resolve-ToolPath -preferred $ISCC -fallbackPath "" -commandName "ISCC"
     if ([string]::IsNullOrWhiteSpace($isccCmd)) {
+        if ($OfficialRelease) {
+            throw "Inno Setup is required for official Windows packages."
+        }
         Write-Warning "未找到 Inno Setup 编译器: $innoSetupCompiler，跳过安装包打包。"
         $innoSetupCompiler = ""
     } else {
@@ -526,7 +480,7 @@ Write-Host "正在使用Inno Setup进行打包..."
     if ($LASTEXITCODE -eq 0) {
         Write-Host "安装包已生成：" (Join-Path $scriptDir "$setupBaseName.exe")
     } else {
-        Write-Error "打包失败！请检查上方日志。"
+        throw "Inno Setup failed to build the Windows installer (exit code $LASTEXITCODE)."
     }
 }
 
@@ -622,58 +576,10 @@ if ([string]::IsNullOrWhiteSpace($wixBin)) {
             exit $LASTEXITCODE
         }
 
-        & (Join-Path $scriptDir 'installer\Test-Msi.ps1') -Path $msiPath
+        & (Join-Path $scriptDir 'installer\Test-Msi.ps1') -Path $msiPath `
+            -RequireWin11MenuPayload:$OfficialRelease -RequireSignedSparsePackage:([bool]$MsixCertificatePath)
         Write-Host "MSI 打包完成并通过目录校验：" $msiPath
     }
-}
-
-$enableUnsignedMsix = ($env:VERTREE_ENABLE_UNSIGNED_MSIX -eq '1')
-if ($enableUnsignedMsix) {
-    $makeAppxExe = Resolve-MakeAppx -preferred $MakeAppx
-    if ([string]::IsNullOrWhiteSpace($makeAppxExe)) {
-        Write-Warning "未找到 MakeAppx.exe，跳过 unsigned MSIX 打包。"
-    } else {
-        $msixStageRoot = Join-Path $scriptDir "..\\build\\windows\\msix"
-        $msixStageDir = Join-Path $msixStageRoot "package"
-        $msixManifest = Join-Path $msixStageDir "AppxManifest.xml"
-        $msixPath = Join-Path $scriptDir "$msixBaseName.msix"
-
-        try {
-            if (Test-Path $msixStageDir) {
-                Remove-Item $msixStageDir -Recurse -Force
-            }
-            if (Test-Path $msixPath) {
-                Remove-Item $msixPath -Force
-            }
-
-            New-Item -ItemType Directory -Force -Path $msixStageDir | Out-Null
-            Copy-Item (Join-Path $runnerOutputDir "*") $msixStageDir -Recurse -Force
-            Copy-Item (Join-Path $packagingSourceDir "sparse\\*") $msixStageDir -Recurse -Force
-            if (Test-Path $msixManifest) {
-                $manifestContent = Get-Content $msixManifest -Raw
-                $manifestContent = $manifestContent.Replace('Version="1.0.0.0"', "Version=`"$msixPackageVersion`"")
-                [System.IO.File]::WriteAllText(
-                    $msixManifest,
-                    $manifestContent,
-                    [System.Text.UTF8Encoding]::new($false)
-                )
-            }
-
-            & $makeAppxExe pack /o /d $msixStageDir /p $msixPath | Out-Null
-            if ($LASTEXITCODE -eq 0 -and (Test-Path $msixPath)) {
-                Write-Host "unsigned MSIX 打包完成：" $msixPath
-            } else {
-                Write-Warning "unsigned MSIX 打包失败，已跳过。"
-                $global:LASTEXITCODE = 0
-            }
-        } catch {
-            Write-Warning "unsigned MSIX 打包失败：$($_.Exception.Message)"
-            $global:LASTEXITCODE = 0
-        }
-    }
-} else {
-    Write-Host "默认发布流程跳过 unsigned MSIX 打包；如需生成，请设置 VERTREE_ENABLE_UNSIGNED_MSIX=1。"
-    $global:LASTEXITCODE = 0
 }
 
 if ($Sparse -or $SparseRefresh) {
@@ -686,7 +592,7 @@ if ($Sparse -or $SparseRefresh) {
             exit 0
         }
         Write-Host "刷新 Win11 新菜单（Sparse Package），ExternalLocation=$externalLocation"
-        & $refreshScript -BuildMode $BuildMode -ExternalLocation $externalLocation
+        & $refreshScript -BuildMode $BuildMode -ExternalLocation $externalLocation -AllowUnsigned
     } else {
         $sparseScript = Join-Path $scriptDir "packaging\\install_sparse_package.ps1"
         if (-not (Test-Path $sparseScript)) {
@@ -694,6 +600,6 @@ if ($Sparse -or $SparseRefresh) {
             exit 0
         }
         Write-Host "注册 Sparse Package，ExternalLocation=$externalLocation"
-        & $sparseScript -ExternalLocation $externalLocation -Force
+        & $sparseScript -ExternalLocation $externalLocation -Force -AllowUnsigned
     }
 }

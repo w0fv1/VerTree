@@ -2,6 +2,7 @@ param(
   [ValidateSet("Debug","Profile","Release")]
   [string]$BuildMode = "Release",
   [string]$ExternalLocation = "",
+  [switch]$AllowUnsigned,
   [switch]$RestartExplorer,
   [switch]$KillDllHost
 )
@@ -31,7 +32,7 @@ if (-not (Test-Path $installScript)) {
 Write-Host "Refresh Win11 context menu (sparse package)"
 Write-Host "ExternalLocation=$ExternalLocation"
 
-& $installScript -ExternalLocation $ExternalLocation -Force
+& $installScript -ExternalLocation $ExternalLocation -AllowUnsigned:$AllowUnsigned -Force -CloseRunningApps
 
 if ($KillDllHost) {
 
