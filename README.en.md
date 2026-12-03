@@ -18,7 +18,7 @@ Full copies consume disk space. Local history is not a substitute for an indepen
 
 ## Release status
 
-**V4.0.1** fixes Windows 11 top-level context menu registration. Initial setup tries the Windows 11 menu first and enables the classic menu if registration fails. See the [release notes](https://github.com/w0fv1/VerTree/releases/tag/V4.0.1).
+**V4.0.2** fixes per-user staging of the loose manifest and detection of the registered Windows 11 context menu location. See the [release notes](https://github.com/w0fv1/VerTree/releases/tag/V4.0.2).
 
 Deletion and file-usage inspection are separate pages, reached through file context menus. Confirming deletion also authorizes removal of read-only attributes and termination of eligible blocking processes; unsaved work may be lost. System protections are not bypassed. See the [deletion guide](docs/docs/tutorial-usage/fast-delete.md) and [file-usage guide](docs/docs/tutorial-usage/file-locks.md).
 
@@ -26,7 +26,7 @@ Upgrades from before 2.0 require monitoring to be configured again. Current pref
 
 ## Install and try one file
 
-On Windows x64, choose the EXE installer. On macOS, match the architecture supplied by the release. The 4.0.1 release supplies arm64 builds. On Linux x64, choose DEB, RPM or the complete portable archive. Keep all bundled DLLs and data files when using portable distributions.
+On Windows x64, choose the EXE installer. On macOS, match the architecture supplied by the release. The 4.0.2 release supplies arm64 builds. On Linux x64, choose DEB, RPM or the complete portable archive. Keep all bundled DLLs and data files when using portable distributions.
 
 Windows previews require WebView2 Runtime; macOS uses WKWebView; Linux opens a local browser. End users do not need Flutter, Node.js, Python or the standalone Office-Viewer application. See [platform and installation details](docs/docs/tutorial-usage/install.md).
 

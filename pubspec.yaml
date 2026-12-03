@@ -2,7 +2,7 @@ name: vertree
 description: "针对单文件的版本管理系统"
 publish_to: 'none'
 
-version: 4.0.1
+version: 4.0.2
 
 environment:
   sdk: '>=3.13.0 <4.0.0'

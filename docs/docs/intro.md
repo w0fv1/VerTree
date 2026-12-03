@@ -34,7 +34,7 @@ Windows 3.0.0还提供两个独立功能：[快速删除](tutorial-usage/fast-de
 
 ## 文档与下载版本
 
-这套文档对应 **4.0.1**。本版修复 Windows 11 顶层右键菜单的注册和首次配置。旧版界面可能不同，请先在[下载页](/download)核对安装包与[发布说明](https://github.com/w0fv1/VerTree/releases/tag/V4.0.1)。
+这套文档对应 **4.0.2**。本版修复 Windows 11 顶层右键菜单的松散清单暂存和注册位置查询。旧版界面可能不同，请在[下载页](/download)核对安装包与[发布说明](https://github.com/w0fv1/VerTree/releases/tag/V4.0.2)。
 
 ## 平台差异
 

@@ -21,9 +21,9 @@ Vertree 是面向单文件的桌面版本管理工具。用普通文件副本保
 
 完整副本会占用磁盘空间，本地备份不能替代异地备份。监控默认最小间隔 5 分钟，每任务保留 50 份已识别快照，不承诺每次保存都生成副本。
 
-## 4.0.1 修复 Windows 11 右键菜单
+## 4.0.2 修复 Windows 11 右键菜单注册状态
 
-**V4.0.1** 修复 Windows 11 顶层右键菜单注册和首次配置。首次配置优先启用 Windows 11 新菜单，注册失败时启用传统菜单。详见 [4.0.1 发布说明](https://github.com/w0fv1/VerTree/releases/tag/V4.0.1)。
+**V4.0.2** 修复 Windows 11 顶层右键菜单的松散清单暂存和注册位置查询。详见 [4.0.2 发布说明](https://github.com/w0fv1/VerTree/releases/tag/V4.0.2)。
 
 删除与占用查询是独立页面，仅从文件右键菜单进入。删除一次确认后按授权处理只读和可处理占用，不绕过系统保护；结束进程可能丢失未保存内容。详见[删除指南](docs/docs/tutorial-usage/fast-delete.md)、[占用指南](docs/docs/tutorial-usage/file-locks.md)。
 

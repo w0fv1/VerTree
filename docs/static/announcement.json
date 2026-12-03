@@ -1,6 +1,6 @@
 {
-  "uuid": "vertree-4.0.1-20261203",
-  "content": "Vertree 4.0.1 修复 Windows 11 顶层右键菜单注册。首次配置时，新菜单注册失败会自动启用传统菜单。",
+  "uuid": "vertree-4.0.2-20261203",
+  "content": "Vertree 4.0.2 修复 Windows 11 顶层右键菜单的松散清单暂存和注册位置查询。",
   "expiresAt": "2027-01-03T23:59:59+08:00",
-  "link": "https://github.com/w0fv1/VerTree/releases/tag/V4.0.1"
+  "link": "https://github.com/w0fv1/VerTree/releases/tag/V4.0.2"
 }
