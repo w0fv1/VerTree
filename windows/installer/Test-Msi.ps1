@@ -50,7 +50,7 @@ if ($RequireWin11MenuPayload -or $RequireSignedSparsePackage) {
     }
     $fileView.Close()
     [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($fileView)
-    $requiredFiles = @('vertree_context_menu.dll', 'install_sparse_package.ps1', 'sparse_package_registration.ps1', 'AppxManifest.xml')
+    $requiredFiles = @('vertree_context_menu.dll', 'install_sparse_package.ps1', 'sparse_package_registration.ps1', 'sparse_package_deployment.ps1', 'AppxManifest.xml')
     if ($RequireSignedSparsePackage) {
         $requiredFiles += 'VertreeSparse.msix'
     } elseif ('VertreeSparse.msix' -in $fileNames) {

@@ -21,7 +21,11 @@ jobs:
           python-version: '3.12'
       - name: Windows menu registration contracts
         shell: powershell
-        run: ./windows/test_support/Test-SparseRegistration.ps1
+        run: |
+          . ./windows/packaging/sparse_package_registration.ps1
+          $absent = [pscustomobject]@{ PackageFullName = 'w0fv1.vertree_0.0.0.0_neutral__qsjpxh7a95vcm' }
+          if ((Get-RegisteredExternalLocation $absent) -ne '') { throw 'Unexpected external package location' }
+          powershell.exe -NoProfile -NonInteractive -File ./windows/test_support/Test-SparseRegistration.ps1
       - name: Logo asset contracts
         run: |
           python -m pip install Pillow resvg-py==0.5.0

@@ -6,9 +6,12 @@ param(
 $ErrorActionPreference = "Stop"
 
 . (Join-Path $PSScriptRoot "sparse_package_registration.ps1")
+. (Join-Path $PSScriptRoot "sparse_package_deployment.ps1")
 
-$registered = Get-RegisteredSparsePackage
 $target = (Resolve-Path -LiteralPath $ExternalLocation).ProviderPath.TrimEnd('\')
-if ($registered.Location -eq $target) {
-  Remove-AppxPackage -Package $registered.Package.PackageFullName
+Invoke-WithSparseDeploymentLock {
+  $registered = Get-RegisteredSparsePackage
+  if ($registered.Location -eq $target) {
+    Remove-AppxPackage -Package $registered.Package.PackageFullName
+  }
 }
